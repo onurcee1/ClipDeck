@@ -133,8 +133,12 @@ pub struct MaskResult {
 
 pub fn detect_secret_kinds(text: &str) -> Vec<SecretKind> {
     let mut found = Vec::new();
+    // Run rules in priority order on a scrubbed copy so higher-priority matches
+    // (e.g. `postgres://user:pass@host`) do not trigger false-positive Email hits.
+    let mut scrubbed = text.to_string();
     for rule in rules() {
-        for m in rule.regex.find_iter(text) {
+        let mut ranges: Vec<(usize, usize)> = Vec::new();
+        for m in rule.regex.find_iter(&scrubbed) {
             if let Some(check) = rule.validator {
                 if !check(m.as_str()) {
                     continue;
@@ -143,7 +147,10 @@ pub fn detect_secret_kinds(text: &str) -> Vec<SecretKind> {
             if !found.contains(&rule.kind) {
                 found.push(rule.kind);
             }
-            break;
+            ranges.push((m.start(), m.end()));
+        }
+        for (start, end) in ranges.into_iter().rev() {
+            scrubbed.replace_range(start..end, " ");
         }
     }
     found.sort();

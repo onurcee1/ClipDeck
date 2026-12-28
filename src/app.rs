@@ -263,7 +263,7 @@ impl ClipDeckApp {
                         )
                         .fill(if selected { pal.accent_soft } else { pal.card })
                         .stroke(Stroke::new(
-                            1.0,
+                            1.0_f32,
                             if selected { pal.border_accent } else { pal.border },
                         ))
                         .corner_radius(CornerRadius::same(14));
@@ -333,7 +333,7 @@ impl ClipDeckApp {
                                 .fill(if is_sel { pal.card_selected } else { pal.card })
                                 .corner_radius(CornerRadius::same(10))
                                 .stroke(Stroke::new(
-                                    1.0,
+                                    1.0_f32,
                                     if is_sel { pal.border_accent } else { pal.border },
                                 ))
                                 .inner_margin(Margin::symmetric(10, 8));
