@@ -151,7 +151,7 @@ impl ClipDeckApp {
                 egui::Frame::new()
                     .fill(pal.panel)
                     .inner_margin(Margin::symmetric(14, 10))
-                    .stroke(Stroke::new(1.0, pal.border)),
+                    .stroke(Stroke::new(1.0_f32, pal.border)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
@@ -227,12 +227,13 @@ impl ClipDeckApp {
                 });
 
                 ui.add_space(8.0);
+                let search_hint = self.tr(
+                    "Search clipboard history… (Ctrl+F)",
+                    "Pano geçmişinde ara… (Ctrl+F)",
+                );
                 let search_resp = ui.add(
                     egui::TextEdit::singleline(&mut self.search)
-                        .hint_text(self.tr(
-                            "Search clipboard history… (Ctrl+F)",
-                            "Pano geçmişinde ara… (Ctrl+F)",
-                        ))
+                        .hint_text(search_hint)
                         .desired_width(f32::INFINITY)
                         .margin(Margin::symmetric(10, 6)),
                 );
@@ -295,7 +296,7 @@ impl ClipDeckApp {
                 egui::Frame::new()
                     .fill(pal.bg)
                     .inner_margin(Margin::same(10))
-                    .stroke(Stroke::new(1.0, pal.border)),
+                    .stroke(Stroke::new(1.0_f32, pal.border)),
             )
             .show(ctx, |ui| {
                 if items.is_empty() {
@@ -431,27 +432,23 @@ impl ClipDeckApp {
         egui::Frame::new()
             .fill(pal.card)
             .corner_radius(CornerRadius::same(12))
-            .stroke(Stroke::new(1.0, pal.border))
+            .stroke(Stroke::new(1.0_f32, pal.border))
             .inner_margin(Margin::same(14))
             .show(ui, |ui| {
+                let lbl_mask = self.tr(
+                    "Mask detected secrets/PII in previews by default",
+                    "Algılanan gizli anahtarları önizlemede otomatik maskele",
+                );
+                let lbl_skip = self.tr(
+                    "Do not store clips containing API keys, JWTs, IBANs or TCKN",
+                    "API key, JWT, IBAN veya TCKN içeren kopyaları hiç kaydetme",
+                );
                 dirty |= ui
-                    .checkbox(
-                        &mut self.store.settings.auto_mask_preview,
-                        self.tr(
-                            "Mask detected secrets/PII in previews by default",
-                            "Algılanan gizli anahtarları önizlemede otomatik maskele",
-                        ),
-                    )
+                    .checkbox(&mut self.store.settings.auto_mask_preview, lbl_mask)
                     .changed();
                 ui.add_space(4.0);
                 dirty |= ui
-                    .checkbox(
-                        &mut self.store.settings.skip_secrets,
-                        self.tr(
-                            "Do not store clips containing API keys, JWTs, IBANs or TCKN",
-                            "API key, JWT, IBAN veya TCKN içeren kopyaları hiç kaydetme",
-                        ),
-                    )
+                    .checkbox(&mut self.store.settings.skip_secrets, lbl_skip)
                     .changed();
                 ui.add_space(10.0);
                 ui.horizontal(|ui| {
@@ -560,7 +557,7 @@ impl ClipDeckApp {
                     egui::Frame::new()
                         .fill(pal.danger_soft)
                         .corner_radius(CornerRadius::same(10))
-                        .stroke(Stroke::new(1.0, pal.danger))
+                        .stroke(Stroke::new(1.0_f32, pal.danger))
                         .inner_margin(Margin::symmetric(12, 8))
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
@@ -692,7 +689,7 @@ impl ClipDeckApp {
                 egui::Frame::new()
                     .fill(pal.code_bg)
                     .corner_radius(CornerRadius::same(12))
-                    .stroke(Stroke::new(1.0, pal.border))
+                    .stroke(Stroke::new(1.0_f32, pal.border))
                     .inner_margin(Margin::same(12))
                     .show(ui, |ui| {
                         egui::ScrollArea::vertical()
@@ -739,7 +736,7 @@ impl ClipDeckApp {
                 egui::Frame::new()
                     .fill(pal.panel)
                     .inner_margin(Margin::symmetric(14, 6))
-                    .stroke(Stroke::new(1.0, pal.border)),
+                    .stroke(Stroke::new(1.0_f32, pal.border)),
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {

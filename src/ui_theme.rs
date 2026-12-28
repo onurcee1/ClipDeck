@@ -95,19 +95,19 @@ pub fn apply_theme(ctx: &egui::Context, mode: ThemeMode) -> Palette {
     visuals.extreme_bg_color = pal.code_bg;
     visuals.override_text_color = Some(pal.text);
     visuals.window_corner_radius = CornerRadius::same(12);
-    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0, pal.border);
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, pal.border);
     visuals.widgets.inactive.bg_fill = pal.card;
     visuals.widgets.inactive.weak_bg_fill = pal.card;
-    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0, pal.border);
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, pal.border);
     visuals.widgets.inactive.corner_radius = CornerRadius::same(8);
     visuals.widgets.hovered.bg_fill = pal.accent_soft;
     visuals.widgets.hovered.weak_bg_fill = pal.accent_soft;
-    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0, pal.border_accent);
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, pal.border_accent);
     visuals.widgets.hovered.corner_radius = CornerRadius::same(8);
     visuals.widgets.active.bg_fill = pal.accent_soft;
     visuals.widgets.active.corner_radius = CornerRadius::same(8);
     visuals.selection.bg_fill = pal.accent_soft;
-    visuals.selection.stroke = Stroke::new(1.0, pal.accent);
+    visuals.selection.stroke = Stroke::new(1.0_f32, pal.accent);
 
     ctx.set_visuals(visuals);
     pal
