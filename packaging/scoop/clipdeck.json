@@ -6,7 +6,7 @@
     "architecture": {
         "64bit": {
             "url": "https://github.com/onurcee1/ClipDeck/releases/download/v0.3.0/ClipDeck-windows-x64.exe",
-            "hash": "REPLACE_WITH_V030_SHA256"
+            "hash": "2015d49c1d5eb087cebfada90ee4b1aa497b4596706eb5bfa46d39b021e98e3b"
         }
     },
     "bin": [
