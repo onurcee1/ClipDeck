@@ -46,19 +46,25 @@
 
 ## Install
 
-### Download Binary (Recommended)
+### Scoop (One Command — Windows)
+```powershell
+scoop bucket add onurcee1 https://github.com/onurcee1/scoop-bucket
+scoop install onurcee1/clipdeck
+```
+Update anytime with `scoop update clipdeck`.
+
+### Download Binary
 Grab the latest standalone binary from **[Releases](https://github.com/onurcee1/ClipDeck/releases/latest)**:
 - **Windows (x64):** `ClipDeck-windows-x64.exe`
 - **Linux (x64):** `ClipDeck-linux-x64` (`chmod +x ClipDeck-linux-x64 && ./ClipDeck-linux-x64`)
 
 > **Windows SmartScreen note:** Unsigned open-source binaries may show *"Windows protected your PC"* on first launch. Click **More info → Run anyway** (or verify the release `SHA256` hash).
 
-### Package Manager Manifests
-Ready-to-submit manifests are included in [`packaging/`](packaging/):
-- **Scoop:** [`packaging/scoop/clipdeck.json`](packaging/scoop/clipdeck.json)
-- **Winget:** [`packaging/winget/`](packaging/winget/)
-
-*(These manifests are maintained in-repo with exact release `SHA256` digests so they can be submitted directly to `ScoopInstaller/Extras` or `microsoft/winget-pkgs`.)*
+### Winget & Upstream Packaging
+Ready-to-submit manifests and checklist are included in [`packaging/`](packaging/):
+- **Scoop Bucket:** https://github.com/onurcee1/scoop-bucket
+- **Winget Manifests:** [`packaging/winget/`](packaging/winget/)
+- **Submission Checklist:** [`packaging/SUBMISSION_GUIDE.md`](packaging/SUBMISSION_GUIDE.md)
 
 ### Build from Source
 ```bash
