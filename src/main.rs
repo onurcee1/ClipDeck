@@ -9,6 +9,7 @@ mod store;
 mod syntax;
 mod transforms;
 mod ui_theme;
+mod win_integration;
 
 use eframe::egui;
 

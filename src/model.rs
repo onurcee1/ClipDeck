@@ -36,6 +36,8 @@ pub struct ImageMeta {
     pub width: usize,
     pub height: usize,
     pub byte_size: usize,
+    #[serde(default)]
+    pub ocr_text: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -53,6 +55,46 @@ pub struct ClipEntry {
     pub copy_count: u32,
 }
 
+pub fn default_blacklist_apps() -> Vec<String> {
+    [
+        "keepass.exe",
+        "keepassxc.exe",
+        "bitwarden.exe",
+        "1password.exe",
+        "lastpass.exe",
+        "dashlane.exe",
+        "enpass.exe",
+        "protonpass.exe",
+        "roboform.exe",
+        "nordpass.exe",
+        "keeperpasswordmanager.exe",
+        "authy.exe",
+    ]
+    .into_iter()
+    .map(String::from)
+    .collect()
+}
+
+pub fn normalize_app_token(raw: &str) -> String {
+    let trimmed = raw.trim().to_lowercase();
+    let base = trimmed
+        .rsplit(|c| c == '\\' || c == '/')
+        .next()
+        .unwrap_or(&trimmed);
+    base.strip_suffix(".exe").unwrap_or(base).to_string()
+}
+
+pub fn is_blacklisted_process(exe_name_or_path: &str, blacklist: &[String]) -> bool {
+    let needle = normalize_app_token(exe_name_or_path);
+    if needle.is_empty() {
+        return false;
+    }
+    blacklist
+        .iter()
+        .map(|entry| normalize_app_token(entry))
+        .any(|blocked| !blocked.is_empty() && blocked == needle)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppSettings {
@@ -64,6 +106,10 @@ pub struct AppSettings {
     pub close_to_tray: bool,
     pub autostart: bool,
     pub capture_images: bool,
+    pub honor_clipboard_privacy: bool,
+    pub blacklist_apps: Vec<String>,
+    pub auto_paste_on_enter: bool,
+    pub auto_ocr_images: bool,
 }
 
 impl Default for AppSettings {
@@ -77,6 +123,10 @@ impl Default for AppSettings {
             close_to_tray: true,
             autostart: false,
             capture_images: true,
+            honor_clipboard_privacy: true,
+            blacklist_apps: default_blacklist_apps(),
+            auto_paste_on_enter: true,
+            auto_ocr_images: true,
         }
     }
 }
@@ -180,6 +230,7 @@ pub fn make_image_entry(
             width,
             height,
             byte_size,
+            ocr_text: None,
         }),
         category: ClipCategory::Image,
         pinned: false,
@@ -262,5 +313,16 @@ mod tests {
         let e = make_image_entry("abcdef1234567890".into(), "abcdef1234567890.png".into(), 1920, 1080, 120_000, Utc::now());
         assert_eq!(e.category, ClipCategory::Image);
         assert!(e.image.is_some());
+        assert!(e.image.unwrap().ocr_text.is_none());
+    }
+
+    #[test]
+    fn matches_blacklisted_password_managers() {
+        let bl = default_blacklist_apps();
+        assert!(is_blacklisted_process(r"C:\Program Files\KeePassXC\KeePassXC.exe", &bl));
+        assert!(is_blacklisted_process("bitwarden", &bl));
+        assert!(is_blacklisted_process("1Password.EXE", &bl));
+        assert!(!is_blacklisted_process("notepad.exe", &bl));
+        assert!(!is_blacklisted_process("", &bl));
     }
 }

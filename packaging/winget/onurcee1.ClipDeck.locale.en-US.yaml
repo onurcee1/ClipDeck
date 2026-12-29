@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=https://aka.ms/winget-manifest.defaultLocale.1.6.0.schema.json
+
+PackageIdentifier: onurcee1.ClipDeck
+PackageVersion: 0.3.0
+PackageLocale: en-US
+Publisher: onurcee1
+PublisherUrl: https://github.com/onurcee1
+PublisherSupportUrl: https://github.com/onurcee1/ClipDeck/issues
+Author: onurcee1
+PackageName: ClipDeck
+PackageUrl: https://github.com/onurcee1/ClipDeck
+License: MIT
+LicenseUrl: https://github.com/onurcee1/ClipDeck/blob/main/LICENSE
+Copyright: Copyright (c) onurcee1
+ShortDescription: Ultra-light local Rust clipboard manager with secret masking, app blacklist, auto-paste & offline OCR.
+Description: ClipDeck is a 100% offline native Rust clipboard manager featuring secret/PII detection & placeholder masking, password-manager app blacklisting, Win+V privacy-flag compliance, auto-paste (Ctrl+V), offline Windows OCR for screenshots, syntax highlighting, inline editing, system tray, global hotkey (Ctrl+Shift+V), and 12 smart text transforms.
+Moniker: clipdeck
+Tags:
+- clipboard
+- clipboard-manager
+- ocr
+- privacy
+- rust
+- secret-detection
+ReleaseNotesUrl: https://github.com/onurcee1/ClipDeck/releases/tag/v0.3.0
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

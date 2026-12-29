@@ -1,52 +1,97 @@
 # ClipDeck
 
-**Ultra-light native Rust clipboard manager, screenshot history & local secret shield — a fast, private replacement for `Win+V`.**
+**Ultra-light native Rust clipboard manager with password-manager blocking, Win+V privacy-flag respect, auto-paste, offline Windows OCR, screenshot history & local secret/PII masking.**
 
-Zero Electron. Zero cloud. Zero telemetry. Single portable native binary built with **Rust + `eframe`/`egui` + `arboard` + `tray-icon` + `global-hotkey`**.
+[![CI](https://github.com/onurcee1/ClipDeck/actions/workflows/ci.yml/badge.svg)](https://github.com/onurcee1/ClipDeck/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/onurcee1/ClipDeck?color=10b981)](https://github.com/onurcee1/ClipDeck/releases/latest)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-> **Türkçe özet:** Windows `Win+V` yerine geçen, **%100 yerel, sunucusuz, ultra-hafif Rust** pano yöneticisi ve gizli bilgi kalkanı. **Sistem tepsisi + global `Ctrl+Shift+V` kısayolu**, **`Win+Shift+S` ekran görüntüsü geçmişi**, **renkli kod & gizli anahtar vurgulama**, **yerinde düzenleme**, **12 akıllı metin dönüşümü**, **klavyeyle tam kontrol (`↑↓ Enter Ctrl+P Del`)**, **API key / JWT / DB URL / IBAN / TCKN maskeleme**, **Windows otomatik başlatma**, **JSON yedek**, **Sistem / Açık / Koyu** tema ve **EN / TR** arayüz içerir.
+> **100% offline · zero telemetry · zero accounts · no network requests · ~5.5 MB single native executable.**
 
----
-
-## What's New in v0.2.0
-
-- **System Tray & Close-to-Tray (Windows):** Clicking `X` keeps ClipDeck quietly capturing in the background next to the clock (`Open`, `Pause / Resume`, `Quit`).
-- **Global Hotkey (Windows):** Press **`Ctrl+Shift+V`** (auto-falls back to **`Alt+Shift+V`**) from any app to summon ClipDeck and focus search immediately.
-- **Screenshot & Image History:** Captures copied RGBA images & `Win+Shift+S` screenshots as lossless PNGs, shows crisp thumbnails + full preview, **`Copy Image`** and **`Save PNG to Downloads`**.
-- **Native System Typography:** Automatically loads Windows `Segoe UI` + `Cascadia Mono`/`Consolas` (or Linux Equivalents) for razor-sharp rendering including Turkish characters (`ğüşıöçİ`).
-- **Inline Syntax & Secret Highlighting + Edit Mode:** Color-coded code/JSON, highlighted `[API_KEY_1]` placeholders and revealed secrets, plus **`Edit` → `Save Edit`** directly inside the viewer.
-- **12 Smart One-Click Transforms:** `Pretty JSON`, `Minify JSON`, `Base64 Enc/Dec`, `URL Enc/Dec`, `Plain`, `Strip MD`, `UPPER`/`lower` (Turkish-aware `i↔İ`/`I↔ı`), `Sort`, `Dedupe`.
-- **Full Keyboard Control:** `↑`/`↓` navigate, `Enter` copy (masked if secret), `Shift+Enter` copy raw, `Ctrl+P` pin/unpin, `Del` delete, `Ctrl+F`/`Ctrl+K` search, `Esc` clear/hide.
-- **Auto-Start & JSON Backups:** Optional Windows login auto-start (`HKCU\...\Run`), plus `Export Backup JSON` / `Import Latest Backup` in Downloads.
+<!-- Add a real screenshot here once captured: ![ClipDeck Screenshot](docs/screenshot.png) -->
 
 ---
 
-## Download
+## Features (v0.3.0)
 
-Grab the latest binary from [GitHub Releases](https://github.com/onurcee1/ClipDeck/releases/latest) (compiled automatically by GitHub Actions):
-- **Windows:** `ClipDeck-windows-x64.exe` (single portable executable — no installer required)
-- **Linux:** `ClipDeck-linux-x64`
+| Area | What you get |
+| --- | --- |
+| **Secret & PII Shield** | Detects API keys (`sk-`, `ghp_`, `AKIA`, `AIza`, Stripe, Slack), JWTs, Private Keys, DB URLs, IBANs, Emails, and checksum-validated Turkish ID numbers (`TCKN`). Masks them as stable indexed placeholders (`[API_KEY_1]`, `[TCKN_1]`) for safe AI/chat pasting. |
+| **Password-Manager Blacklist** | Ignores clipboard copies from `KeePass`, `KeePassXC`, `Bitwarden`, `1Password`, `LastPass`, `Dashlane`, `Enpass`, `Proton Pass`, `RoboForm`, `NordPass`, `Keeper`, `Authy` — plus your own custom app list in Settings. |
+| **Win+V Privacy Flags** | Honors Windows `ExcludeClipboardContentFromMonitorProcessing` and `CanIncludeInClipboardHistory = 0` flags natively. |
+| **Auto-Paste (`Enter`)** | Remembers the previous active window, copies the selected clip, hides ClipDeck, restores focus, and sends `Ctrl+V` (real `Win+V` feel). `Shift+Enter` pastes raw/unmasked text safely. |
+| **Offline Windows OCR** | Uses Windows 10/11's built-in `Windows.Media.Ocr.OcrEngine` (zero ML model download, zero cloud) to extract searchable text from captured screenshots in the background. |
+| **Screenshot History** | Captures copied images / `Win+Shift+S` snippets as PNG files with thumbnails, full preview, `Paste Image`, `Copy Only`, `Save PNG`, and orphan-image cleanup. |
+| **Syntax Highlight & Inline Edit** | Highlights code/JSON keywords, strings, numbers, comments, masked placeholders, and live revealed secrets; edit any text clip in place. |
+| **System Tray & Global Hotkey** | Native Windows tray icon, close-to-tray background mode, `Ctrl+Shift+V` (fallback `Alt+Shift+V`), and optional Windows auto-start (`HKCU\...\Run\ClipDeck`). |
+| **12 Smart Transforms** | `Pretty JSON`, `Minify JSON`, `Base64 Enc/Dec`, `URL Enc/Dec`, `Plain`, `Strip MD`, Turkish-aware `UPPER` / `lower`, `Sort`, `Dedupe`. |
+| **Backup & Bilingual UI** | Export/import local JSON backups, System / Light / Dark themes, English & Turkish (`EN` / `TR`). |
 
 ---
 
-## Build From Source
+## Keyboard Shortcuts
 
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+Shift+V` | Show ClipDeck from anywhere (Windows, fallback `Alt+Shift+V`) |
+| `↑` / `↓` | Select previous / next clip |
+| `Enter` | Paste selected clip into previous window (masked if secrets detected) |
+| `Shift+Enter` | Paste raw / unmasked clip |
+| `Ctrl+F` / `Ctrl+K` | Focus search (matches text, tags, and screenshot OCR text) |
+| `Ctrl+P` | Pin / unpin selected clip |
+| `Delete` | Delete selected clip |
+| `Esc` | Exit edit → clear search → close settings → hide to tray |
+
+---
+
+## Install
+
+### Download Binary (Recommended)
+Grab the latest standalone binary from **[Releases](https://github.com/onurcee1/ClipDeck/releases/latest)**:
+- **Windows (x64):** `ClipDeck-windows-x64.exe`
+- **Linux (x64):** `ClipDeck-linux-x64` (`chmod +x ClipDeck-linux-x64 && ./ClipDeck-linux-x64`)
+
+> **Windows SmartScreen note:** Unsigned open-source binaries may show *"Windows protected your PC"* on first launch. Click **More info → Run anyway** (or verify the release `SHA256` hash).
+
+### Package Manager Manifests
+Ready-to-submit manifests are included in [`packaging/`](packaging/):
+- **Scoop:** [`packaging/scoop/clipdeck.json`](packaging/scoop/clipdeck.json)
+- **Winget:** [`packaging/winget/`](packaging/winget/)
+
+*(These manifests are maintained in-repo with exact release `SHA256` digests so they can be submitted directly to `ScoopInstaller/Extras` or `microsoft/winget-pkgs`.)*
+
+### Build from Source
 ```bash
-git clone https://github.com/onurcee1/ClipDeck.git
-cd ClipDeck
 cargo test
-cargo run --release
+cargo build --release
 ```
-
-On Ubuntu/Debian, install window & clipboard headers first:
+On Linux, install GUI/clipboard dev headers first:
 ```bash
-sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libx11-dev libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libssl-dev
+sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libx11-dev \
+  libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libssl-dev
 ```
 
-## Privacy
+---
 
-ClipDeck makes **zero network requests**, includes **no analytics or telemetry**, and stores history & screenshots strictly on your local disk. Pair it with [TokenBar](https://github.com/onurcee1/TokenBar) for an all-local AI power workflow.
+## Data Storage & Privacy
+
+- All data lives locally on your machine:
+  - **Windows:** `%LOCALAPPDATA%\onurcee1\ClipDeck\data\history.json` & `images\`
+  - **Linux:** `~/.local/share/clipdeck/history.json` & `images/`
+- Zero outbound HTTP calls, zero analytics, zero crash reporters.
+- Older `v0.1.0` / `v0.2.0` `history.json` files upgrade automatically via `#[serde(default)]`.
+
+---
+
+## Platform Support Notes
+
+| Feature | Windows 10/11 | Linux |
+| --- | :---: | :---: |
+| Text, Code, Link, Secret Shield, Edit & 12 Transforms | Yes | Yes |
+| Screenshot / PNG Clipboard History & Thumbnails | Yes | Yes |
+| System Tray, Global Hotkey & Close-to-Tray | Yes | Planned |
+| Auto-Start, Auto-Paste (`Ctrl+V`), App Blacklist & Win+V Flags | Yes | Planned |
+| Offline Built-in OCR (`Windows.Media.Ocr`) | Yes | — |
 
 ## License
-
-MIT — see [LICENSE](LICENSE).
+MIT © [onurcee1](https://github.com/onurcee1)

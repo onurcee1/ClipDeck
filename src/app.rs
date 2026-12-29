@@ -1,5 +1,7 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
 use std::time::{Duration, Instant};
 
 use arboard::{Clipboard, ImageData};
@@ -13,28 +15,36 @@ use crate::store::ClipStore;
 use crate::syntax;
 use crate::transforms;
 use crate::ui_theme::{self, Palette};
+use crate::win_integration::{self, ForegroundTracker};
 
 pub struct ClipDeckApp {
     store: ClipStore,
     clipboard: Option<Clipboard>,
     hooks: SystemHooks,
+    fg_tracker: ForegroundTracker,
+    last_clip_seq: Option<u32>,
     last_text_hash: Option<String>,
     last_img_hash: Option<String>,
     last_poll: Instant,
     paused: bool,
     force_quit: bool,
+    skipped_private_count: u64,
     search: String,
     active_category: ClipCategory,
     selected_id: Option<String>,
     reveal_secret_id: Option<String>,
     editing_id: Option<String>,
     edit_buffer: String,
+    blacklist_input: String,
     show_settings: bool,
     show_transforms: bool,
     status_toast: Option<(String, Instant)>,
     focus_search: bool,
     scroll_to_selected: bool,
     texture_cache: HashMap<String, TextureHandle>,
+    ocr_tx: Sender<(String, Result<String, String>)>,
+    ocr_rx: Receiver<(String, Result<String, String>)>,
+    ocr_pending: HashSet<String>,
 }
 
 impl ClipDeckApp {
@@ -46,6 +56,7 @@ impl ClipDeckApp {
 
         let hooks = SystemHooks::new();
         let mut clipboard = Clipboard::new().ok();
+        let last_clip_seq = win_integration::clipboard_sequence();
         let last_text_hash = clipboard
             .as_mut()
             .and_then(|cb| cb.get_text().ok())
@@ -57,28 +68,36 @@ impl ClipDeckApp {
             .map(|img| model::bytes_hash(&img.bytes));
 
         let selected_id = store.entries.first().map(|e| e.id.clone());
+        let (ocr_tx, ocr_rx) = mpsc::channel();
 
         Self {
             store,
             clipboard,
             hooks,
+            fg_tracker: ForegroundTracker::new(),
+            last_clip_seq,
             last_text_hash,
             last_img_hash,
             last_poll: Instant::now() - Duration::from_secs(1),
             paused: false,
             force_quit: false,
+            skipped_private_count: 0,
             search: String::new(),
             active_category: ClipCategory::All,
             selected_id,
             reveal_secret_id: None,
             editing_id: None,
             edit_buffer: String::new(),
+            blacklist_input: String::new(),
             show_settings: false,
             show_transforms: false,
             status_toast: None,
             focus_search: false,
             scroll_to_selected: false,
             texture_cache: HashMap::new(),
+            ocr_tx,
+            ocr_rx,
+            ocr_pending: HashSet::new(),
         }
     }
 
@@ -99,10 +118,80 @@ impl ClipDeckApp {
         }
     }
 
+    fn hide_window(&self, ctx: &egui::Context) {
+        if self.store.settings.close_to_tray && cfg!(target_os = "windows") {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
+        } else {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+        }
+    }
+
+    fn trigger_ocr(&mut self, entry_id: String, file_name: String, announce: bool) {
+        if !win_integration::is_windows_supported() {
+            if announce {
+                let msg = self.tr(
+                    "Local OCR requires Windows 10/11.",
+                    "Yerel OCR şimdilik sadece Windows 10/11 destekliyor.",
+                );
+                self.toast(msg);
+            }
+            return;
+        }
+        if self.ocr_pending.contains(&entry_id) {
+            return;
+        }
+        let Some(path) = ClipStore::image_full_path(&file_name) else {
+            return;
+        };
+        let tx = self.ocr_tx.clone();
+        self.ocr_pending.insert(entry_id.clone());
+        if announce {
+            let msg = self.tr("Reading text from image…", "Görselden metin okunuyor…");
+            self.toast(msg);
+        }
+        thread::spawn(move || {
+            let res = fs::read(&path)
+                .map_err(|e| e.to_string())
+                .and_then(|bytes| win_integration::run_ocr_on_png(&bytes));
+            let _ = tx.send((entry_id, res));
+        });
+    }
+
+    fn poll_ocr_results(&mut self) {
+        while let Ok((entry_id, res)) = self.ocr_rx.try_recv() {
+            self.ocr_pending.remove(&entry_id);
+            match res {
+                Ok(text) => {
+                    let has_text = !text.trim().is_empty();
+                    if self.store.set_image_ocr_text(&entry_id, text) {
+                        self.persist();
+                        if has_text {
+                            let msg = self.tr(
+                                "OCR text ready (searchable).",
+                                "OCR metni hazır (aranabilir).",
+                            );
+                            self.toast(msg);
+                        } else {
+                            let msg = self.tr(
+                                "No readable text found in image.",
+                                "Görselde okunabilir metin bulunamadı.",
+                            );
+                            self.toast(msg);
+                        }
+                    }
+                }
+                Err(err) => {
+                    self.toast(format!("OCR: {err}"));
+                }
+            }
+        }
+    }
+
     fn poll_system_hooks(&mut self, ctx: &egui::Context) {
         for action in self.hooks.poll_actions() {
             match action {
                 SystemAction::ShowWindow => {
+                    self.fg_tracker.update();
                     ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(false));
                     ctx.send_viewport_cmd(egui::ViewportCommand::Focus);
@@ -125,11 +214,47 @@ impl ClipDeckApp {
         }
     }
 
+    fn check_privacy_block(&mut self) -> bool {
+        if !win_integration::is_windows_supported() {
+            return false;
+        }
+        let info = win_integration::inspect_clipboard_privacy();
+        if self.store.settings.honor_clipboard_privacy && info.excluded_by_format {
+            self.skipped_private_count = self.skipped_private_count.saturating_add(1);
+            let msg = self.tr(
+                "Skipped private clipboard item (Win+V opt-out).",
+                "Özel pano verisi atlandı (uygulama gizlilik bayrağı).",
+            );
+            self.toast(msg);
+            return true;
+        }
+        if let Some(ref exe) = info.owner_exe {
+            if model::is_blacklisted_process(exe, &self.store.settings.blacklist_apps) {
+                self.skipped_private_count = self.skipped_private_count.saturating_add(1);
+                let msg = match self.store.settings.language {
+                    Language::En => format!("Blocked capture from {exe}"),
+                    Language::Tr => format!("{exe} kaynağından kopya engellendi"),
+                };
+                self.toast(msg);
+                return true;
+            }
+        }
+        false
+    }
+
     fn poll_clipboard(&mut self) {
-        if self.paused || self.last_poll.elapsed() < Duration::from_millis(400) {
+        if self.paused || self.last_poll.elapsed() < Duration::from_millis(350) {
             return;
         }
         self.last_poll = Instant::now();
+
+        // Windows fast-path: skip reading clipboard entirely when sequence number is unchanged
+        if let Some(seq) = win_integration::clipboard_sequence() {
+            if self.last_clip_seq == Some(seq) {
+                return;
+            }
+            self.last_clip_seq = Some(seq);
+        }
 
         if self.clipboard.is_none() {
             self.clipboard = Clipboard::new().ok();
@@ -138,12 +263,15 @@ impl ClipDeckApp {
             return;
         };
 
-        // Check text first (fast path)
+        // Check text first
         if let Ok(text) = cb.get_text() {
             if !text.trim().is_empty() {
                 let hash = model::content_hash(&text);
                 if self.last_text_hash.as_deref() != Some(hash.as_str()) {
                     self.last_text_hash = Some(hash);
+                    if self.check_privacy_block() {
+                        return;
+                    }
                     if self.store.push_clip(text, Utc::now()) {
                         if self.selected_id.is_none() {
                             self.selected_id = self.store.entries.first().map(|e| e.id.clone());
@@ -161,18 +289,27 @@ impl ClipDeckApp {
                 let hash = model::bytes_hash(&img.bytes);
                 if self.last_img_hash.as_deref() != Some(hash.as_str()) {
                     self.last_img_hash = Some(hash);
+                    if self.check_privacy_block() {
+                        return;
+                    }
                     match self
                         .store
                         .push_image_clip(&img.bytes, img.width, img.height, Utc::now())
                     {
-                        Ok(true) => {
+                        Ok(Some((entry_id, fname, is_new))) => {
                             if self.selected_id.is_none() {
                                 self.selected_id =
                                     self.store.entries.first().map(|e| e.id.clone());
                             }
                             self.persist();
+                            if is_new
+                                && self.store.settings.auto_ocr_images
+                                && win_integration::is_windows_supported()
+                            {
+                                self.trigger_ocr(entry_id, fname, false);
+                            }
                         }
-                        Ok(false) => {}
+                        Ok(None) => {}
                         Err(err) => {
                             self.toast(format!("Image save error: {err}"));
                         }
@@ -182,32 +319,36 @@ impl ClipDeckApp {
         }
     }
 
-    fn write_clipboard_text(&mut self, text: &str, ok_msg: &str) {
+    fn write_clipboard_text(&mut self, text: &str, ok_msg: &str) -> bool {
         if self.clipboard.is_none() {
             self.clipboard = Clipboard::new().ok();
         }
         if let Some(cb) = self.clipboard.as_mut() {
             if cb.set_text(text.to_string()).is_ok() {
                 self.last_text_hash = Some(model::content_hash(text));
+                self.last_clip_seq = win_integration::clipboard_sequence();
                 self.toast(ok_msg);
-                return;
+                return true;
             }
         }
         let err = self.tr("Clipboard unavailable", "Panoya erişilemedi");
         self.toast(err);
+        false
     }
 
-    fn write_clipboard_image(&mut self, file_name: &str) {
+    fn write_clipboard_image(&mut self, file_name: &str) -> bool {
         let Some(path) = ClipStore::image_full_path(file_name) else {
-            return;
+            return false;
         };
         let Ok(bytes) = fs::read(path) else {
-            self.toast(self.tr("Image file missing.", "Görsel dosyası bulunamadı."));
-            return;
+            let msg = self.tr("Image file missing.", "Görsel dosyası bulunamadı.");
+            self.toast(msg);
+            return false;
         };
         let Ok(decoded) = image::load_from_memory(&bytes) else {
-            self.toast(self.tr("Could not decode PNG.", "PNG okunamadı."));
-            return;
+            let msg = self.tr("Could not decode PNG.", "PNG okunamadı.");
+            self.toast(msg);
+            return false;
         };
         let rgba = decoded.to_rgba8();
         let (w, h) = rgba.dimensions();
@@ -224,12 +365,38 @@ impl ClipDeckApp {
             };
             if cb.set_image(img).is_ok() {
                 self.last_img_hash = Some(hash);
+                self.last_clip_seq = win_integration::clipboard_sequence();
                 let msg = self.tr("Image copied to clipboard.", "Görsel panoya kopyalandı.");
                 self.toast(msg);
-                return;
+                return true;
             }
         }
-        self.toast(self.tr("Could not copy image.", "Görsel kopyalanamadı."));
+        let err = self.tr("Could not copy image.", "Görsel kopyalanamadı.");
+        self.toast(err);
+        false
+    }
+
+    fn paste_entry(&mut self, ctx: &egui::Context, entry: &ClipEntry, raw_mode: bool) {
+        let ok = if let Some(ref img) = entry.image {
+            self.write_clipboard_image(&img.file_name)
+        } else if !raw_mode && !entry.secret_kinds.is_empty() && self.store.settings.auto_mask_preview
+        {
+            let masked = secrets::mask_text(&entry.content).masked;
+            let msg = self.tr("Safe masked text copied!", "Güvenli maskeli metin kopyalandı!");
+            self.write_clipboard_text(&masked, msg)
+        } else {
+            let msg = self.tr("Copied to clipboard.", "Panoya kopyalandı.");
+            self.write_clipboard_text(&entry.content, msg)
+        };
+
+        if ok
+            && self.store.settings.auto_paste_on_enter
+            && win_integration::is_windows_supported()
+            && self.fg_tracker.has_target()
+        {
+            self.hide_window(ctx);
+            self.fg_tracker.paste_to_last(raw_mode);
+        }
     }
 
     fn load_texture(&mut self, ctx: &egui::Context, file_name: &str) -> Option<TextureHandle> {
@@ -291,7 +458,7 @@ impl ClipDeckApp {
             return;
         }
 
-        if self.editing_id.is_some() {
+        if self.editing_id.is_some() || self.show_settings {
             return;
         }
 
@@ -335,7 +502,9 @@ impl ClipDeckApp {
             }
         } else if !typing_in_input && ctx.input(|i| i.key_pressed(egui::Key::Delete)) {
             if let Some(id) = self.selected_id.clone() {
-                self.store.delete_entry(&id);
+                if let Some(removed_img) = self.store.delete_entry(&id) {
+                    self.texture_cache.remove(&removed_img);
+                }
                 self.selected_id = self.store.entries.first().map(|e| e.id.clone());
                 self.persist();
                 let msg = self.tr("Clip deleted.", "Kayıt silindi.");
@@ -349,16 +518,7 @@ impl ClipDeckApp {
                 .and_then(|id| self.store.entries.iter().find(|e| e.id == id))
                 .cloned()
             {
-                if let Some(ref img) = entry.image {
-                    self.write_clipboard_image(&img.file_name);
-                } else if !shift && !entry.secret_kinds.is_empty() && self.store.settings.auto_mask_preview {
-                    let masked = secrets::mask_text(&entry.content).masked;
-                    let msg = self.tr("Safe masked text copied!", "Güvenli maskeli metin kopyalandı!");
-                    self.write_clipboard_text(&masked, msg);
-                } else {
-                    let msg = self.tr("Copied to clipboard.", "Panoya kopyalandı.");
-                    self.write_clipboard_text(&entry.content, msg);
-                }
+                self.paste_entry(ctx, &entry, shift);
             }
         }
     }
@@ -373,7 +533,6 @@ impl ClipDeckApp {
             )
             .show(ctx, |ui| {
                 ui.horizontal(|ui| {
-                    // Brand badge
                     egui::Frame::new()
                         .fill(pal.accent_soft)
                         .corner_radius(CornerRadius::same(7))
@@ -459,8 +618,8 @@ impl ClipDeckApp {
 
                 ui.add_space(10.0);
                 let search_hint = self.tr(
-                    "Search text, code, links, screenshots…  (Ctrl+F)",
-                    "Metin, kod, link, ekran görüntüsü ara…  (Ctrl+F)",
+                    "Search text, code, links, screenshot OCR…  (Ctrl+F)",
+                    "Metin, kod, link, ekran görüntüsü OCR ara…  (Ctrl+F)",
                 );
                 let search_resp = ui.add(
                     egui::TextEdit::singleline(&mut self.search)
@@ -522,10 +681,8 @@ impl ClipDeckApp {
             .collect();
 
         let mut clicked_id: Option<String> = None;
-        let mut quick_copy_text: Option<(String, String)> = None;
-        let mut quick_copy_img: Option<String> = None;
+        let mut quick_paste_entry: Option<ClipEntry> = None;
 
-        // Pre-load thumbnail textures for visible images
         let mut thumbs: HashMap<String, TextureHandle> = HashMap::new();
         for entry in &items {
             if let Some(ref img) = entry.image {
@@ -603,6 +760,25 @@ impl ClipDeckApp {
                                                     );
                                                 });
                                         }
+                                        if entry
+                                            .image
+                                            .as_ref()
+                                            .and_then(|i| i.ocr_text.as_ref())
+                                            .is_some()
+                                        {
+                                            egui::Frame::new()
+                                                .fill(pal.accent_soft)
+                                                .corner_radius(CornerRadius::same(6))
+                                                .inner_margin(Margin::symmetric(5, 1))
+                                                .show(ui, |ui| {
+                                                    ui.label(
+                                                        RichText::new("OCR")
+                                                            .size(9.0)
+                                                            .strong()
+                                                            .color(pal.accent_text),
+                                                    );
+                                                });
+                                        }
                                         if entry.copy_count > 1 {
                                             ui.label(
                                                 RichText::new(format!("×{}", entry.copy_count))
@@ -641,11 +817,20 @@ impl ClipDeckApp {
                                                         .strong()
                                                         .color(pal.text),
                                                 );
-                                                ui.label(
-                                                    RichText::new(model::format_bytes(img.byte_size))
-                                                        .size(11.0)
-                                                        .color(pal.text_muted),
-                                                );
+                                                if let Some(ref ocr) = img.ocr_text {
+                                                    let snippet = model::single_line_preview(ocr, 36);
+                                                    ui.label(
+                                                        RichText::new(snippet)
+                                                            .size(10.5)
+                                                            .color(pal.text_muted),
+                                                    );
+                                                } else {
+                                                    ui.label(
+                                                        RichText::new(model::format_bytes(img.byte_size))
+                                                            .size(11.0)
+                                                            .color(pal.text_muted),
+                                                    );
+                                                }
                                             });
                                         });
                                     } else {
@@ -671,18 +856,7 @@ impl ClipDeckApp {
                                 clicked_id = Some(entry.id.clone());
                             }
                             if resp.double_clicked() {
-                                if let Some(ref img) = entry.image {
-                                    quick_copy_img = Some(img.file_name.clone());
-                                } else if !entry.secret_kinds.is_empty()
-                                    && self.store.settings.auto_mask_preview
-                                {
-                                    let masked = secrets::mask_text(&entry.content).masked;
-                                    let msg = self.tr("Copied masked version.", "Maskeli kopyalandı.").to_string();
-                                    quick_copy_text = Some((masked, msg));
-                                } else {
-                                    let msg = self.tr("Copied to clipboard.", "Panoya kopyalandı.").to_string();
-                                    quick_copy_text = Some((entry.content.clone(), msg));
-                                }
+                                quick_paste_entry = Some(entry.clone());
                             }
                             ui.add_space(6.0);
                         }
@@ -696,11 +870,8 @@ impl ClipDeckApp {
             self.selected_id = Some(id);
             self.show_settings = false;
         }
-        if let Some((txt, msg)) = quick_copy_text {
-            self.write_clipboard_text(&txt, &msg);
-        }
-        if let Some(fname) = quick_copy_img {
-            self.write_clipboard_image(&fname);
+        if let Some(entry) = quick_paste_entry {
+            self.paste_entry(ctx, &entry, false);
         }
     }
 
@@ -710,151 +881,245 @@ impl ClipDeckApp {
         let mut dirty = false;
         let mut toast_msg: Option<String> = None;
 
-        egui::Frame::new()
-            .fill(pal.card)
-            .corner_radius(CornerRadius::same(12))
-            .stroke(Stroke::new(1.0_f32, pal.border))
-            .inner_margin(Margin::same(16))
+        egui::ScrollArea::vertical()
+            .auto_shrink([false, false])
             .show(ui, |ui| {
-                let lbl_mask = self.tr(
-                    "Auto-mask secrets/PII in previews ([API_KEY_1], [TCKN_1])",
-                    "Önizlemede gizli verileri otomatik maskele ([API_KEY_1], [TCKN_1])",
-                );
-                let lbl_skip = self.tr(
-                    "Never save clips containing secrets/PII",
-                    "Gizli anahtar/IBAN/TCKN içeren kopyaları hiç kaydetme",
-                );
-                let lbl_img = self.tr(
-                    "Capture copied images & screenshots (Win+Shift+S)",
-                    "Kopyalanan görsel ve ekran görüntülerini yakala (Win+Shift+S)",
-                );
-                dirty |= ui.checkbox(&mut self.store.settings.auto_mask_preview, lbl_mask).changed();
-                ui.add_space(4.0);
-                dirty |= ui.checkbox(&mut self.store.settings.skip_secrets, lbl_skip).changed();
-                ui.add_space(4.0);
-                dirty |= ui.checkbox(&mut self.store.settings.capture_images, lbl_img).changed();
+                egui::Frame::new()
+                    .fill(pal.card)
+                    .corner_radius(CornerRadius::same(12))
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .inner_margin(Margin::same(16))
+                    .show(ui, |ui| {
+                        let lbl_mask = self.tr(
+                            "Auto-mask secrets/PII in previews ([API_KEY_1], [TCKN_1])",
+                            "Önizlemede gizli verileri otomatik maskele ([API_KEY_1], [TCKN_1])",
+                        );
+                        let lbl_skip = self.tr(
+                            "Never save clips containing secrets/PII",
+                            "Gizli anahtar/IBAN/TCKN içeren kopyaları hiç kaydetme",
+                        );
+                        let lbl_img = self.tr(
+                            "Capture copied images & screenshots (Win+Shift+S)",
+                            "Kopyalanan görsel ve ekran görüntülerini yakala (Win+Shift+S)",
+                        );
 
-                if cfg!(target_os = "windows") {
-                    let lbl_tray = self.tr(
-                        "Close button hides to system tray (keep running in background)",
-                        "Kapatınca sistem tepsisine küçült (arka planda çalışsın)",
-                    );
-                    ui.add_space(4.0);
-                    dirty |= ui.checkbox(&mut self.store.settings.close_to_tray, lbl_tray).changed();
-                }
+                        dirty |= ui.checkbox(&mut self.store.settings.auto_mask_preview, lbl_mask).changed();
+                        ui.add_space(4.0);
+                        dirty |= ui.checkbox(&mut self.store.settings.skip_secrets, lbl_skip).changed();
+                        ui.add_space(4.0);
+                        dirty |= ui.checkbox(&mut self.store.settings.capture_images, lbl_img).changed();
 
-                if cfg!(target_os = "windows") {
-                    ui.add_space(4.0);
-                    let lbl_auto = self.tr(
-                        "Launch ClipDeck automatically when Windows starts",
-                        "Windows açıldığında ClipDeck'i otomatik başlat",
-                    );
-                    let prev_auto = self.store.settings.autostart;
-                    if ui.checkbox(&mut self.store.settings.autostart, lbl_auto).changed() {
-                        match SystemHooks::set_autostart(self.store.settings.autostart) {
-                            Ok(()) => {
+                        if cfg!(target_os = "windows") {
+                            let lbl_privacy = self.tr(
+                                "Honor Windows clipboard privacy flags (Win+V opt-out)",
+                                "Windows pano gizlilik bayraklarına uy (Win+V dışı bırakma)",
+                            );
+                            let lbl_paste = self.tr(
+                                "Auto-paste into previous window on Enter (Ctrl+V)",
+                                "Enter ile önceki pencereye otomatik yapıştır (Ctrl+V)",
+                            );
+                            let lbl_ocr = self.tr(
+                                "Auto-extract searchable text (OCR) from screenshots",
+                                "Ekran görüntülerinden otomatik metin oku (yerel OCR)",
+                            );
+                            let lbl_tray = self.tr(
+                                "Close button hides to system tray (keep running in background)",
+                                "Kapatınca sistem tepsisine küçült (arka planda çalışsın)",
+                            );
+                            let lbl_auto = self.tr(
+                                "Launch ClipDeck automatically when Windows starts",
+                                "Windows açıldığında ClipDeck'i otomatik başlat",
+                            );
+
+                            ui.add_space(4.0);
+                            dirty |= ui.checkbox(&mut self.store.settings.honor_clipboard_privacy, lbl_privacy).changed();
+                            ui.add_space(4.0);
+                            dirty |= ui.checkbox(&mut self.store.settings.auto_paste_on_enter, lbl_paste).changed();
+                            ui.add_space(4.0);
+                            dirty |= ui.checkbox(&mut self.store.settings.auto_ocr_images, lbl_ocr).changed();
+                            ui.add_space(4.0);
+                            dirty |= ui.checkbox(&mut self.store.settings.close_to_tray, lbl_tray).changed();
+                            ui.add_space(4.0);
+                            let prev_auto = self.store.settings.autostart;
+                            if ui.checkbox(&mut self.store.settings.autostart, lbl_auto).changed() {
+                                match SystemHooks::set_autostart(self.store.settings.autostart) {
+                                    Ok(()) => {
+                                        dirty = true;
+                                        toast_msg = Some(
+                                            self.tr("Auto-start updated.", "Otomatik başlatma güncellendi.")
+                                                .to_string(),
+                                        );
+                                    }
+                                    Err(e) => {
+                                        self.store.settings.autostart = prev_auto;
+                                        toast_msg = Some(format!("Auto-start error: {e}"));
+                                    }
+                                }
+                            }
+                        }
+
+                        ui.add_space(12.0);
+                        ui.horizontal(|ui| {
+                            let lbl_max = self.tr("Max unpinned items:", "Maks. sabitlenmemiş kayıt:");
+                            ui.label(lbl_max);
+                            let mut max_i32 = self.store.settings.max_items as i32;
+                            if ui.add(egui::Slider::new(&mut max_i32, 25..=2000)).changed() {
+                                self.store.settings.max_items = max_i32 as usize;
+                                self.store.sort_and_prune();
+                                dirty = true;
+                            }
+                        });
+
+                        ui.add_space(14.0);
+                        ui.horizontal_wrapped(|ui| {
+                            if ui.button(self.tr("Export Backup JSON", "JSON Yedek İndir")).clicked() {
+                                match self
+                                    .store
+                                    .export_json()
+                                    .and_then(|j| platform::save_backup_to_downloads(&j))
+                                {
+                                    Ok(path) => {
+                                        toast_msg = Some(format!("Saved: {}", path.file_name().and_then(|n| n.to_str()).unwrap_or("backup.json")));
+                                    }
+                                    Err(e) => toast_msg = Some(format!("Export error: {e}")),
+                                }
+                            }
+
+                            if ui.button(self.tr("Import Latest Backup", "Son Yedeği İçe Aktar")).clicked() {
+                                match platform::find_latest_backup_in_downloads() {
+                                    Some(path) => match fs::read_to_string(&path).and_then(|s| self.store.import_json(&s).map_err(std::io::Error::other)) {
+                                        Ok(n) => {
+                                            dirty = true;
+                                            toast_msg = Some(format!("Imported {n} new clips."));
+                                        }
+                                        Err(e) => toast_msg = Some(format!("Import error: {e}")),
+                                    },
+                                    None => {
+                                        toast_msg = Some(
+                                            self.tr(
+                                                "No clipdeck-backup-*.json found in Downloads.",
+                                                "İndirilenler'de clipdeck-backup-*.json bulunamadı.",
+                                            )
+                                            .to_string(),
+                                        );
+                                    }
+                                }
+                            }
+
+                            let clr_lbl = self.tr("Clear Unpinned", "Sabitsizleri Sil");
+                            if ui.button(RichText::new(clr_lbl).color(pal.danger)).clicked() {
+                                for fname in self.store.clear_unpinned() {
+                                    self.texture_cache.remove(&fname);
+                                }
+                                self.selected_id = self.store.entries.first().map(|e| e.id.clone());
                                 dirty = true;
                                 toast_msg = Some(
-                                    self.tr("Auto-start updated.", "Otomatik başlatma güncellendi.")
+                                    self.tr("Unpinned clips cleared.", "Sabitlenmemiş kayıtlar silindi.")
                                         .to_string(),
                                 );
                             }
-                            Err(e) => {
-                                self.store.settings.autostart = prev_auto;
-                                toast_msg = Some(format!("Auto-start error: {e}"));
-                            }
-                        }
-                    }
-                }
+                        });
+                    });
 
                 ui.add_space(12.0);
-                ui.horizontal(|ui| {
-                    let lbl_max = self.tr("Max unpinned items:", "Maks. sabitlenmemiş kayıt:");
-                    ui.label(lbl_max);
-                    let mut max_i32 = self.store.settings.max_items as i32;
-                    if ui.add(egui::Slider::new(&mut max_i32, 25..=2000)).changed() {
-                        self.store.settings.max_items = max_i32 as usize;
-                        self.store.sort_and_prune();
-                        dirty = true;
-                    }
-                });
-
-                ui.add_space(14.0);
-                ui.horizontal_wrapped(|ui| {
-                    if ui.button(self.tr("Export Backup JSON", "JSON Yedek İndir")).clicked() {
-                        match self
-                            .store
-                            .export_json()
-                            .and_then(|j| platform::save_backup_to_downloads(&j))
-                        {
-                            Ok(path) => {
-                                toast_msg = Some(format!("Saved: {}", path.file_name().and_then(|n| n.to_str()).unwrap_or("backup.json")));
-                            }
-                            Err(e) => toast_msg = Some(format!("Export error: {e}")),
-                        }
-                    }
-
-                    if ui.button(self.tr("Import Latest Backup", "Son Yedeği İçe Aktar")).clicked() {
-                        match platform::find_latest_backup_in_downloads() {
-                            Some(path) => match fs::read_to_string(&path).and_then(|s| self.store.import_json(&s).map_err(std::io::Error::other)) {
-                                Ok(n) => {
-                                    dirty = true;
-                                    toast_msg = Some(format!("Imported {n} new clips."));
-                                }
-                                Err(e) => toast_msg = Some(format!("Import error: {e}")),
-                            },
-                            None => {
-                                toast_msg = Some(
-                                    self.tr(
-                                        "No clipdeck-backup-*.json found in Downloads.",
-                                        "İndirilenler'de clipdeck-backup-*.json bulunamadı.",
-                                    )
-                                    .to_string(),
-                                );
-                            }
-                        }
-                    }
-
-                    let clr_lbl = self.tr("Clear Unpinned", "Sabitsizleri Sil");
-                    if ui.button(RichText::new(clr_lbl).color(pal.danger)).clicked() {
-                        self.store.clear_unpinned();
-                        self.selected_id = self.store.entries.first().map(|e| e.id.clone());
-                        dirty = true;
-                        toast_msg = Some(
-                            self.tr("Unpinned clips cleared.", "Sabitlenmemiş kayıtlar silindi.")
-                                .to_string(),
+                // Blocked Apps (Password Managers) card
+                egui::Frame::new()
+                    .fill(pal.card)
+                    .corner_radius(CornerRadius::same(12))
+                    .stroke(Stroke::new(1.0_f32, pal.border))
+                    .inner_margin(Margin::same(16))
+                    .show(ui, |ui| {
+                        let bl_title = self.tr(
+                            "Blocked Apps (never recorded)",
+                            "Engellenen Uygulamalar (hiç kaydedilmez)",
                         );
-                    }
-                });
-            });
+                        ui.label(RichText::new(bl_title).size(13.5).strong());
+                        let bl_hint = self.tr(
+                            "Copies originating from these executables are ignored locally.",
+                            "Bu uygulamalardan kopyalanan metin ve şifreler yerelde atlanır.",
+                        );
+                        ui.label(RichText::new(bl_hint).size(11.0).color(pal.text_muted));
+                        ui.add_space(8.0);
 
-        ui.add_space(12.0);
-        if cfg!(target_os = "windows") {
-            ui.label(
-                RichText::new(format!(
-                    "{}: {}",
-                    self.tr("Global hotkey", "Global kısayol"),
-                    self.hooks.hotkey_label
-                ))
-                .size(11.5)
-                .color(pal.text_muted),
-            );
-        }
-        if let Some(path) = ClipStore::data_path() {
-            ui.label(
-                RichText::new(format!("{}: {}", self.tr("Storage", "Kayıt yeri"), path.display()))
+                        let mut remove_idx: Option<usize> = None;
+                        ui.horizontal_wrapped(|ui| {
+                            for (idx, app_name) in self.store.settings.blacklist_apps.iter().enumerate() {
+                                let chip_lbl = format!("{app_name}  ×");
+                                let chip = egui::Button::new(RichText::new(chip_lbl).size(11.0).color(pal.text_muted))
+                                    .fill(pal.panel)
+                                    .stroke(Stroke::new(1.0_f32, pal.border))
+                                    .corner_radius(CornerRadius::same(12));
+                                if ui.add(chip).clicked() {
+                                    remove_idx = Some(idx);
+                                }
+                            }
+                        });
+                        if let Some(idx) = remove_idx {
+                            self.store.settings.blacklist_apps.remove(idx);
+                            dirty = true;
+                        }
+
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            let hint = self.tr("e.g. secretapp.exe", "örn. keepass.exe");
+                            let resp = ui.add(
+                                egui::TextEdit::singleline(&mut self.blacklist_input)
+                                    .hint_text(hint)
+                                    .desired_width(210.0),
+                            );
+                            let add_lbl = self.tr("Add", "Ekle");
+                            let enter = resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                            if ui.button(add_lbl).clicked() || enter {
+                                let clean = self.blacklist_input.trim().to_lowercase();
+                                if !clean.is_empty()
+                                    && !model::is_blacklisted_process(&clean, &self.store.settings.blacklist_apps)
+                                {
+                                    let entry_name = if clean.ends_with(".exe") {
+                                        clean
+                                    } else {
+                                        format!("{clean}.exe")
+                                    };
+                                    self.store.settings.blacklist_apps.push(entry_name);
+                                    dirty = true;
+                                }
+                                self.blacklist_input.clear();
+                            }
+                            let rst_lbl = self.tr("Reset defaults", "Varsayılan");
+                            if ui.button(rst_lbl).clicked() {
+                                self.store.settings.blacklist_apps = model::default_blacklist_apps();
+                                dirty = true;
+                            }
+                        });
+                    });
+
+                ui.add_space(12.0);
+                if cfg!(target_os = "windows") {
+                    ui.label(
+                        RichText::new(format!(
+                            "{}: {}",
+                            self.tr("Global hotkey", "Global kısayol"),
+                            self.hooks.hotkey_label
+                        ))
+                        .size(11.5)
+                        .color(pal.text_muted),
+                    );
+                }
+                if let Some(path) = ClipStore::data_path() {
+                    ui.label(
+                        RichText::new(format!("{}: {}", self.tr("Storage", "Kayıt yeri"), path.display()))
+                            .size(11.0)
+                            .color(pal.text_subtle),
+                    );
+                }
+                ui.label(
+                    RichText::new(self.tr(
+                        "100% offline · zero telemetry · no network requests.",
+                        "%100 çevrimdışı · telemetri yok · ağ isteği yok.",
+                    ))
                     .size(11.0)
-                    .color(pal.text_subtle),
-            );
-        }
-        ui.label(
-            RichText::new(self.tr(
-                "100% offline · zero telemetry · no network requests.",
-                "%100 çevrimdışı · telemetri yok · ağ isteği yok.",
-            ))
-            .size(11.0)
-            .color(pal.accent_text),
-        );
+                    .color(pal.accent_text),
+                );
+            });
 
         if dirty {
             self.persist();
@@ -867,7 +1132,9 @@ impl ClipDeckApp {
     fn render_detail_panel(&mut self, ctx: &egui::Context, pal: &Palette) {
         let mut action_copy_text: Option<(String, String)> = None;
         let mut action_copy_img: Option<String> = None;
+        let mut action_paste: Option<(ClipEntry, bool)> = None;
         let mut action_save_png: Option<(String, String)> = None;
+        let mut action_ocr: Option<(String, String)> = None;
         let mut action_pin: Option<String> = None;
         let mut action_delete: Option<String> = None;
         let mut action_toggle_reveal: Option<String> = None;
@@ -903,22 +1170,47 @@ impl ClipDeckApp {
 
                 // IMAGE DETAIL VIEW
                 if let Some(ref img) = entry.image {
+                    let ocr_busy = self.ocr_pending.contains(&entry.id);
                     ui.horizontal_wrapped(|ui| {
+                        let paste_lbl = if self.store.settings.auto_paste_on_enter && self.fg_tracker.has_target() {
+                            self.tr("Paste Image", "Yapıştır")
+                        } else {
+                            self.tr("Copy Image", "Görseli Kopyala")
+                        };
                         let copy_btn = egui::Button::new(
-                            RichText::new(self.tr("Copy Image", "Görseli Kopyala"))
+                            RichText::new(paste_lbl)
                                 .strong()
                                 .color(Color32::WHITE),
                         )
                         .fill(pal.accent)
                         .corner_radius(CornerRadius::same(8));
                         if ui.add(copy_btn).clicked() {
-                            action_copy_img = Some(img.file_name.clone());
+                            if self.store.settings.auto_paste_on_enter && self.fg_tracker.has_target() {
+                                action_paste = Some((entry.clone(), false));
+                            } else {
+                                action_copy_img = Some(img.file_name.clone());
+                            }
                         }
-                        if ui.button(self.tr("Save PNG to Downloads", "PNG Kaydet")).clicked() {
+                        if self.store.settings.auto_paste_on_enter && self.fg_tracker.has_target() {
+                            if ui.button(self.tr("Copy Only", "Kopyala")).clicked() {
+                                action_copy_img = Some(img.file_name.clone());
+                            }
+                        }
+                        let ocr_lbl = if ocr_busy {
+                            self.tr("Reading OCR…", "Okunuyor…")
+                        } else if img.ocr_text.is_some() {
+                            self.tr("Re-run OCR", "OCR Yenile")
+                        } else {
+                            self.tr("Extract Text (OCR)", "Metni Oku (OCR)")
+                        };
+                        if ui.add_enabled(!ocr_busy, egui::Button::new(ocr_lbl)).clicked() {
+                            action_ocr = Some((entry.id.clone(), img.file_name.clone()));
+                        }
+                        if ui.button(self.tr("Save PNG", "PNG Kaydet")).clicked() {
                             action_save_png = Some((img.file_name.clone(), format!("clipdeck-{}.png", &entry.hash[..8])));
                         }
                         let pin_lbl = if entry.pinned {
-                            self.tr("Unpin", "Sabiti Kaldır")
+                            self.tr("Unpin", "Çöz")
                         } else {
                             self.tr("Pin", "Sabitle")
                         };
@@ -943,6 +1235,40 @@ impl ClipDeckApp {
                     );
                     ui.add_space(10.0);
 
+                    if let Some(ref ocr) = img.ocr_text {
+                        egui::Frame::new()
+                            .fill(pal.panel)
+                            .corner_radius(CornerRadius::same(10))
+                            .stroke(Stroke::new(1.0_f32, pal.border))
+                            .inner_margin(Margin::symmetric(12, 8))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        RichText::new(self.tr("Extracted Text (OCR)", "Okunan Metin (OCR)"))
+                                            .size(11.5)
+                                            .strong()
+                                            .color(pal.accent_text),
+                                    );
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if ui.button(self.tr("Copy OCR", "OCR Kopyala")).clicked() {
+                                            action_copy_text = Some((
+                                                ocr.clone(),
+                                                self.tr("OCR text copied.", "OCR metni kopyalandı.").to_string(),
+                                            ));
+                                        }
+                                    });
+                                });
+                                ui.add_space(4.0);
+                                egui::ScrollArea::vertical()
+                                    .id_salt("ocr_scroll")
+                                    .max_height(110.0)
+                                    .show(ui, |ui| {
+                                        ui.add(egui::Label::new(RichText::new(ocr).monospace().size(11.5)).selectable(true).wrap());
+                                    });
+                            });
+                        ui.add_space(10.0);
+                    }
+
                     if let Some(tex) = self.load_texture(ctx, &img.file_name) {
                         egui::Frame::new()
                             .fill(pal.code_bg)
@@ -954,7 +1280,7 @@ impl ClipDeckApp {
                                 let aspect = img.width as f32 / img.height.max(1) as f32;
                                 let mut w = avail.x;
                                 let mut h = w / aspect;
-                                let max_h = avail.y.max(180.0);
+                                let max_h = avail.y.max(160.0);
                                 if h > max_h {
                                     h = max_h;
                                     w = h * aspect;
@@ -1017,18 +1343,39 @@ impl ClipDeckApp {
 
                 // Primary toolbar
                 ui.horizontal_wrapped(|ui| {
+                    let can_autopaste = self.store.settings.auto_paste_on_enter
+                        && win_integration::is_windows_supported()
+                        && self.fg_tracker.has_target();
+                    let primary_lbl = if can_autopaste {
+                        self.tr("Paste", "Yapıştır")
+                    } else {
+                        self.tr("Copy", "Kopyala")
+                    };
                     let copy_btn = egui::Button::new(
-                        RichText::new(self.tr("Copy", "Kopyala"))
+                        RichText::new(primary_lbl)
                             .strong()
                             .color(Color32::WHITE),
                     )
                     .fill(pal.accent)
                     .corner_radius(CornerRadius::same(8));
                     if ui.add(copy_btn).clicked() {
-                        action_copy_text = Some((
-                            entry.content.clone(),
-                            self.tr("Original copied.", "Orijinal kopyalandı.").to_string(),
-                        ));
+                        if can_autopaste {
+                            action_paste = Some((entry.clone(), false));
+                        } else {
+                            action_copy_text = Some((
+                                entry.content.clone(),
+                                self.tr("Original copied.", "Orijinal kopyalandı.").to_string(),
+                            ));
+                        }
+                    }
+
+                    if can_autopaste {
+                        if ui.button(self.tr("Copy Raw", "Ham Kopyala")).clicked() {
+                            action_copy_text = Some((
+                                entry.content.clone(),
+                                self.tr("Original copied.", "Orijinal kopyalandı.").to_string(),
+                            ));
+                        }
                     }
 
                     if let Some(ref mask) = masked_result {
@@ -1157,7 +1504,6 @@ impl ClipDeckApp {
                 );
                 ui.add_space(7.0);
 
-                // Viewer / Editor surface
                 egui::Frame::new()
                     .fill(pal.code_bg)
                     .corner_radius(CornerRadius::same(12))
@@ -1204,6 +1550,12 @@ impl ClipDeckApp {
         if let Some(fname) = action_copy_img {
             self.write_clipboard_image(&fname);
         }
+        if let Some((entry, raw_mode)) = action_paste {
+            self.paste_entry(ctx, &entry, raw_mode);
+        }
+        if let Some((entry_id, fname)) = action_ocr {
+            self.trigger_ocr(entry_id, fname, true);
+        }
         if let Some((fname, suggested)) = action_save_png {
             if let Some(src) = ClipStore::image_full_path(&fname) {
                 match platform::save_png_to_downloads(&src, &suggested) {
@@ -1225,7 +1577,9 @@ impl ClipDeckApp {
             self.persist();
         }
         if let Some(id) = action_delete {
-            self.store.delete_entry(&id);
+            if let Some(removed_img) = self.store.delete_entry(&id) {
+                self.texture_cache.remove(&removed_img);
+            }
             if self.selected_id.as_deref() == Some(id.as_str()) {
                 self.selected_id = self.store.entries.first().map(|e| e.id.clone());
             }
@@ -1261,17 +1615,21 @@ impl ClipDeckApp {
                         .filter(|e| !e.secret_kinds.is_empty())
                         .count();
                     let imgs_n = self.store.entries.iter().filter(|e| e.image.is_some()).count();
-                    ui.label(
-                        RichText::new(format!(
-                            "{total} {} · {imgs_n} {} · {secrets_n} {} · 100% {}",
-                            self.tr("clips", "kayıt"),
-                            self.tr("imgs", "görsel"),
-                            self.tr("protected", "korumalı"),
-                            self.tr("local", "yerel")
-                        ))
-                        .size(11.0)
-                        .color(pal.text_muted),
+                    let mut stats = format!(
+                        "{total} {} · {imgs_n} {} · {secrets_n} {}",
+                        self.tr("clips", "kayıt"),
+                        self.tr("imgs", "görsel"),
+                        self.tr("protected", "korumalı"),
                     );
+                    if self.skipped_private_count > 0 {
+                        stats.push_str(&format!(
+                            " · {} {}",
+                            self.skipped_private_count,
+                            self.tr("blocked", "engellendi")
+                        ));
+                    }
+                    stats.push_str(&format!(" · 100% {}", self.tr("local", "yerel")));
+                    ui.label(RichText::new(stats).size(11.0).color(pal.text_muted));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if let Some((ref msg, ts)) = self.status_toast {
                             if ts.elapsed() < Duration::from_secs(3) {
@@ -1281,8 +1639,8 @@ impl ClipDeckApp {
                         }
                         ui.label(
                             RichText::new(self.tr(
-                                "↑↓ select · Enter copy · Shift+Enter raw · Ctrl+P pin · Del remove",
-                                "↑↓ seç · Enter kopyala · Shift+Enter ham · Ctrl+P sabitle · Del sil",
+                                "↑↓ select · Enter paste · Shift+Enter raw · Ctrl+P pin · Del remove",
+                                "↑↓ seç · Enter yapıştır · Shift+Enter ham · Ctrl+P sabitle · Del sil",
                             ))
                             .size(10.5)
                             .color(pal.text_subtle),
@@ -1295,7 +1653,6 @@ impl ClipDeckApp {
 
 impl eframe::App for ClipDeckApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
-        // Intercept window close button -> hide to tray when enabled
         if ctx.input(|i| i.viewport().close_requested())
             && self.store.settings.close_to_tray
             && !self.force_quit
@@ -1305,6 +1662,9 @@ impl eframe::App for ClipDeckApp {
             ctx.send_viewport_cmd(egui::ViewportCommand::Visible(false));
         }
 
+        // Remember the most recent non-ClipDeck window before focusing/pasting
+        self.fg_tracker.update();
+        self.poll_ocr_results();
         self.poll_system_hooks(ctx);
         self.handle_keyboard_shortcuts(ctx);
         self.poll_clipboard();

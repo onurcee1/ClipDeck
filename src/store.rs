@@ -30,7 +30,6 @@ impl ClipStore {
     }
 
     pub fn image_full_path(file_name: &str) -> Option<PathBuf> {
-        // Reject path traversal
         if file_name.contains("..") || file_name.contains('/') || file_name.contains('\\') {
             return None;
         }
@@ -69,7 +68,11 @@ impl ClipStore {
             return false;
         }
 
-        if let Some(pos) = self.entries.iter().position(|e| e.image.is_none() && e.hash == candidate.hash) {
+        if let Some(pos) = self
+            .entries
+            .iter()
+            .position(|e| e.image.is_none() && e.hash == candidate.hash)
+        {
             let mut existing = self.entries.remove(pos);
             existing.updated_at = now;
             existing.copy_count = existing.copy_count.saturating_add(1);
@@ -82,24 +85,35 @@ impl ClipStore {
         true
     }
 
+    /// Saves an image clip and returns `Ok(Some((entry_id, file_name, is_new)))` if stored.
     pub fn push_image_clip(
         &mut self,
         rgba_bytes: &[u8],
         width: usize,
         height: usize,
         now: DateTime<Utc>,
-    ) -> Result<bool, String> {
+    ) -> Result<Option<(String, String, bool)>, String> {
         if !self.settings.capture_images || width == 0 || height == 0 {
-            return Ok(false);
+            return Ok(None);
         }
         let hash = model::bytes_hash(rgba_bytes);
-        if let Some(pos) = self.entries.iter().position(|e| e.image.is_some() && e.hash == hash) {
+        if let Some(pos) = self
+            .entries
+            .iter()
+            .position(|e| e.image.is_some() && e.hash == hash)
+        {
             let mut existing = self.entries.remove(pos);
             existing.updated_at = now;
             existing.copy_count = existing.copy_count.saturating_add(1);
+            let id = existing.id.clone();
+            let fname = existing
+                .image
+                .as_ref()
+                .map(|i| i.file_name.clone())
+                .unwrap_or_default();
             self.entries.insert(0, existing);
             self.sort_and_prune();
-            return Ok(true);
+            return Ok(Some((id, fname, false)));
         }
 
         let Some(img_dir) = Self::images_dir() else {
@@ -120,18 +134,41 @@ impl ClipStore {
             .map_err(|e| e.to_string())?;
         fs::write(&full_path, &png_buf).map_err(|e| e.to_string())?;
 
-        let entry = model::make_image_entry(hash, file_name, width, height, png_buf.len(), now);
+        let entry = model::make_image_entry(
+            hash,
+            file_name.clone(),
+            width,
+            height,
+            png_buf.len(),
+            now,
+        );
+        let id = entry.id.clone();
         self.entries.insert(0, entry);
         self.sort_and_prune();
-        Ok(true)
+        Ok(Some((id, file_name, true)))
+    }
+
+    pub fn set_image_ocr_text(&mut self, id: &str, text: String) -> bool {
+        let Some(entry) = self.entries.iter_mut().find(|e| e.id == id) else {
+            return false;
+        };
+        let Some(ref mut img) = entry.image else {
+            return false;
+        };
+        let cleaned = text.trim().to_string();
+        if cleaned.is_empty() {
+            img.ocr_text = None;
+        } else {
+            img.ocr_text = Some(cleaned);
+        }
+        true
     }
 
     pub fn update_entry_content(&mut self, id: &str, new_content: String, now: DateTime<Utc>) -> bool {
         let Some(entry) = self.entries.iter_mut().find(|e| e.id == id && e.image.is_none()) else {
             return false;
         };
-        let trimmed = new_content.trim();
-        if trimmed.is_empty() {
+        if new_content.trim().is_empty() {
             return false;
         }
         entry.hash = model::content_hash(&new_content);
@@ -150,7 +187,7 @@ impl ClipStore {
         self.sort_and_prune();
     }
 
-    pub fn delete_entry(&mut self, id: &str) {
+    pub fn delete_entry(&mut self, id: &str) -> Option<String> {
         let mut removed_files = Vec::new();
         self.entries.retain(|e| {
             if e.id == id {
@@ -162,10 +199,12 @@ impl ClipStore {
                 true
             }
         });
+        let first = removed_files.first().cloned();
         Self::remove_orphan_images(removed_files);
+        first
     }
 
-    pub fn clear_unpinned(&mut self) {
+    pub fn clear_unpinned(&mut self) -> Vec<String> {
         let mut removed_files = Vec::new();
         self.entries.retain(|e| {
             if e.pinned {
@@ -177,7 +216,9 @@ impl ClipStore {
                 false
             }
         });
+        let ret = removed_files.clone();
         Self::remove_orphan_images(removed_files);
+        ret
     }
 
     pub fn sort_and_prune(&mut self) {
@@ -227,6 +268,11 @@ impl ClipStore {
                     return true;
                 }
                 e.content.to_lowercase().contains(&q)
+                    || e.image
+                        .as_ref()
+                        .and_then(|i| i.ocr_text.as_deref())
+                        .map(|t| t.to_lowercase().contains(&q))
+                        .unwrap_or(false)
                     || e.secret_kinds
                         .iter()
                         .any(|k| k.label().to_lowercase().contains(&q))
@@ -288,6 +334,25 @@ mod tests {
         let id = store.entries[0].id.clone();
         assert!(store.update_entry_content(&id, "me@example.com".into(), t0 + Duration::seconds(5)));
         assert_eq!(store.entries[0].category, ClipCategory::Secret);
+    }
+
+    #[test]
+    fn searches_image_ocr_text() {
+        let mut store = ClipStore::default();
+        let e = model::make_image_entry(
+            "deadbeef12345678".into(),
+            "deadbeef12345678.png".into(),
+            800,
+            600,
+            2048,
+            Utc::now(),
+        );
+        let id = e.id.clone();
+        store.entries.push(e);
+        assert!(store.filtered(ClipCategory::All, "fatura").is_empty());
+        assert!(store.set_image_ocr_text(&id, "Fatura No: 2026-42".into()));
+        assert_eq!(store.filtered(ClipCategory::All, "fatura").len(), 1);
+        assert_eq!(store.filtered(ClipCategory::Image, "2026-42").len(), 1);
     }
 
     #[test]
