@@ -103,8 +103,8 @@ fn rules() -> &'static [Rule] {
 
 fn is_plausible_iban(raw: &str) -> bool {
     let compact: String = raw.chars().filter(|c| !c.is_whitespace()).collect();
-    if compact.starts_with("TR") {
-        return compact.len() == 26 && compact[2..].chars().all(|c| c.is_ascii_digit());
+    if let Some(rest) = compact.strip_prefix("TR") {
+        return compact.len() == 26 && rest.chars().all(|c| c.is_ascii_digit());
     }
     compact.len() >= 15 && compact.len() <= 34 && compact[2..4].chars().all(|c| c.is_ascii_digit())
 }
@@ -221,7 +221,10 @@ pub fn mask_text(text: &str) -> MaskResult {
         }
     }
 
-    MaskResult { masked: out, count: total }
+    MaskResult {
+        masked: out,
+        count: total,
+    }
 }
 
 #[cfg(test)]

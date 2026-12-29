@@ -126,7 +126,8 @@ pub fn strip_markdown(text: &str) -> String {
 
     let link_re = LINK_RE.get_or_init(|| Regex::new(r"\[([^\]]+)\]\([^)]+\)").unwrap());
     let head_re = HEAD_RE.get_or_init(|| Regex::new(r"(?m)^\s{0,3}#{1,6}\s+").unwrap());
-    let bold_re = BOLD_RE.get_or_init(|| Regex::new(r"(\*\*|__|\*|_)([^\n*_]+)(\*\*|__|[*_])").unwrap());
+    let bold_re =
+        BOLD_RE.get_or_init(|| Regex::new(r"(\*\*|__|\*|_)([^\n*_]+)(\*\*|__|[*_])").unwrap());
     let fence_re = FENCE_RE.get_or_init(|| Regex::new(r"(?m)^```[a-zA-Z0-9_+#-]*\s*$").unwrap());
     let code_re = CODE_RE.get_or_init(|| Regex::new(r"`([^`]+)`").unwrap());
 
@@ -167,6 +168,9 @@ mod tests {
     #[test]
     fn strips_markdown_cleanly() {
         let md = "## Title\nRead **bold** and [docs](https://example.com) with `cargo test`.";
-        assert_eq!(strip_markdown(md), "Title\nRead bold and docs with cargo test.");
+        assert_eq!(
+            strip_markdown(md),
+            "Title\nRead bold and docs with cargo test."
+        );
     }
 }

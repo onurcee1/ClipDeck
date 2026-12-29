@@ -134,14 +134,8 @@ impl ClipStore {
             .map_err(|e| e.to_string())?;
         fs::write(&full_path, &png_buf).map_err(|e| e.to_string())?;
 
-        let entry = model::make_image_entry(
-            hash,
-            file_name.clone(),
-            width,
-            height,
-            png_buf.len(),
-            now,
-        );
+        let entry =
+            model::make_image_entry(hash, file_name.clone(), width, height, png_buf.len(), now);
         let id = entry.id.clone();
         self.entries.insert(0, entry);
         self.sort_and_prune();
@@ -164,8 +158,17 @@ impl ClipStore {
         true
     }
 
-    pub fn update_entry_content(&mut self, id: &str, new_content: String, now: DateTime<Utc>) -> bool {
-        let Some(entry) = self.entries.iter_mut().find(|e| e.id == id && e.image.is_none()) else {
+    pub fn update_entry_content(
+        &mut self,
+        id: &str,
+        new_content: String,
+        now: DateTime<Utc>,
+    ) -> bool {
+        let Some(entry) = self
+            .entries
+            .iter_mut()
+            .find(|e| e.id == id && e.image.is_none())
+        else {
             return false;
         };
         if new_content.trim().is_empty() {
@@ -317,12 +320,19 @@ mod tests {
             store.push_clip(format!("item {i}"), t0 + Duration::seconds(i + 1));
         }
 
-        assert!(store.entries.iter().any(|e| e.content == "alpha" && e.pinned));
+        assert!(store
+            .entries
+            .iter()
+            .any(|e| e.content == "alpha" && e.pinned));
         let unpinned = store.entries.iter().filter(|e| !e.pinned).count();
         assert_eq!(unpinned, 10);
 
         store.push_clip("item 14".into(), t0 + Duration::seconds(99));
-        let item14 = store.entries.iter().find(|e| e.content == "item 14").unwrap();
+        let item14 = store
+            .entries
+            .iter()
+            .find(|e| e.content == "item 14")
+            .unwrap();
         assert_eq!(item14.copy_count, 2);
     }
 
@@ -332,7 +342,11 @@ mod tests {
         let t0 = Utc::now();
         store.push_clip("hello world".into(), t0);
         let id = store.entries[0].id.clone();
-        assert!(store.update_entry_content(&id, "me@example.com".into(), t0 + Duration::seconds(5)));
+        assert!(store.update_entry_content(
+            &id,
+            "me@example.com".into(),
+            t0 + Duration::seconds(5)
+        ));
         assert_eq!(store.entries[0].category, ClipCategory::Secret);
     }
 

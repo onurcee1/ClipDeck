@@ -6,7 +6,9 @@ use std::time::{Duration, Instant};
 
 use arboard::{Clipboard, ImageData};
 use chrono::Utc;
-use eframe::egui::{self, Color32, CornerRadius, Margin, RichText, Stroke, TextureHandle, TextureOptions};
+use eframe::egui::{
+    self, Color32, CornerRadius, Margin, RichText, Stroke, TextureHandle, TextureOptions,
+};
 
 use crate::model::{self, ClipCategory, ClipEntry, Language, ThemeMode};
 use crate::platform::{self, SystemAction, SystemHooks};
@@ -298,8 +300,7 @@ impl ClipDeckApp {
                     {
                         Ok(Some((entry_id, fname, is_new))) => {
                             if self.selected_id.is_none() {
-                                self.selected_id =
-                                    self.store.entries.first().map(|e| e.id.clone());
+                                self.selected_id = self.store.entries.first().map(|e| e.id.clone());
                             }
                             self.persist();
                             if is_new
@@ -379,10 +380,15 @@ impl ClipDeckApp {
     fn paste_entry(&mut self, ctx: &egui::Context, entry: &ClipEntry, raw_mode: bool) {
         let ok = if let Some(ref img) = entry.image {
             self.write_clipboard_image(&img.file_name)
-        } else if !raw_mode && !entry.secret_kinds.is_empty() && self.store.settings.auto_mask_preview
+        } else if !raw_mode
+            && !entry.secret_kinds.is_empty()
+            && self.store.settings.auto_mask_preview
         {
             let masked = secrets::mask_text(&entry.content).masked;
-            let msg = self.tr("Safe masked text copied!", "Güvenli maskeli metin kopyalandı!");
+            let msg = self.tr(
+                "Safe masked text copied!",
+                "Güvenli maskeli metin kopyalandı!",
+            );
             self.write_clipboard_text(&masked, msg)
         } else {
             let msg = self.tr("Copied to clipboard.", "Panoya kopyalandı.");
@@ -410,7 +416,8 @@ impl ClipDeckApp {
         let size = [rgba.width() as usize, rgba.height() as usize];
         let color_img = egui::ColorImage::from_rgba_unmultiplied(size, rgba.as_raw());
         let handle = ctx.load_texture(file_name, color_img, TextureOptions::LINEAR);
-        self.texture_cache.insert(file_name.to_string(), handle.clone());
+        self.texture_cache
+            .insert(file_name.to_string(), handle.clone());
         Some(handle)
     }
 
@@ -430,17 +437,25 @@ impl ClipDeckApp {
         match cat {
             ClipCategory::Secret => (pal.danger_soft, pal.danger),
             ClipCategory::Code => (pal.accent_soft, pal.accent_text),
-            ClipCategory::Link => (Color32::from_rgba_unmultiplied(59, 130, 246, 30), pal.link_color),
+            ClipCategory::Link => (
+                Color32::from_rgba_unmultiplied(59, 130, 246, 30),
+                pal.link_color,
+            ),
             ClipCategory::Image => (pal.image_soft, pal.image_color),
             ClipCategory::Pinned => (pal.warn_soft, pal.warn),
-            _ => (Color32::from_rgba_unmultiplied(148, 163, 184, 28), pal.text_muted),
+            _ => (
+                Color32::from_rgba_unmultiplied(148, 163, 184, 28),
+                pal.text_muted,
+            ),
         }
     }
 
     fn handle_keyboard_shortcuts(&mut self, ctx: &egui::Context) {
         let typing_in_input = ctx.wants_keyboard_input();
 
-        if ctx.input(|i| (i.key_pressed(egui::Key::F) || i.key_pressed(egui::Key::K)) && i.modifiers.command) {
+        if ctx.input(|i| {
+            (i.key_pressed(egui::Key::F) || i.key_pressed(egui::Key::K)) && i.modifiers.command
+        }) {
             self.focus_search = true;
             return;
         }
@@ -538,9 +553,19 @@ impl ClipDeckApp {
                         .corner_radius(CornerRadius::same(7))
                         .inner_margin(Margin::symmetric(7, 3))
                         .show(ui, |ui| {
-                            ui.label(RichText::new("CD").size(12.0).strong().color(pal.accent_text));
+                            ui.label(
+                                RichText::new("CD")
+                                    .size(12.0)
+                                    .strong()
+                                    .color(pal.accent_text),
+                            );
                         });
-                    ui.label(RichText::new("ClipDeck").size(16.5).strong().color(pal.text));
+                    ui.label(
+                        RichText::new("ClipDeck")
+                            .size(16.5)
+                            .strong()
+                            .color(pal.text),
+                    );
 
                     let status_text = if self.paused {
                         self.tr("PAUSED", "DURDU")
@@ -652,15 +677,20 @@ impl ClipDeckApp {
                             self.category_label(cat).to_string()
                         };
                         let btn = egui::Button::new(
-                            RichText::new(label)
-                                .size(11.5)
-                                .strong()
-                                .color(if selected { pal.accent_text } else { pal.text_muted }),
+                            RichText::new(label).size(11.5).strong().color(if selected {
+                                pal.accent_text
+                            } else {
+                                pal.text_muted
+                            }),
                         )
                         .fill(if selected { pal.accent_soft } else { pal.card })
                         .stroke(Stroke::new(
                             1.0_f32,
-                            if selected { pal.border_accent } else { pal.border },
+                            if selected {
+                                pal.border_accent
+                            } else {
+                                pal.border
+                            },
                         ))
                         .corner_radius(CornerRadius::same(14));
                         if ui.add(btn).clicked() {
@@ -876,7 +906,11 @@ impl ClipDeckApp {
     }
 
     fn render_settings(&mut self, ui: &mut egui::Ui, pal: &Palette) {
-        ui.label(RichText::new(self.tr("Settings", "Ayarlar")).size(18.0).strong());
+        ui.label(
+            RichText::new(self.tr("Settings", "Ayarlar"))
+                .size(18.0)
+                .strong(),
+        );
         ui.add_space(10.0);
         let mut dirty = false;
         let mut toast_msg: Option<String> = None;
@@ -1191,10 +1225,11 @@ impl ClipDeckApp {
                                 action_copy_img = Some(img.file_name.clone());
                             }
                         }
-                        if self.store.settings.auto_paste_on_enter && self.fg_tracker.has_target() {
-                            if ui.button(self.tr("Copy Only", "Kopyala")).clicked() {
-                                action_copy_img = Some(img.file_name.clone());
-                            }
+                        if self.store.settings.auto_paste_on_enter
+                            && self.fg_tracker.has_target()
+                            && ui.button(self.tr("Copy Only", "Kopyala")).clicked()
+                        {
+                            action_copy_img = Some(img.file_name.clone());
                         }
                         let ocr_lbl = if ocr_busy {
                             self.tr("Reading OCR…", "Okunuyor…")
@@ -1369,13 +1404,12 @@ impl ClipDeckApp {
                         }
                     }
 
-                    if can_autopaste {
-                        if ui.button(self.tr("Copy Raw", "Ham Kopyala")).clicked() {
-                            action_copy_text = Some((
-                                entry.content.clone(),
-                                self.tr("Original copied.", "Orijinal kopyalandı.").to_string(),
-                            ));
-                        }
+                    if can_autopaste && ui.button(self.tr("Copy Raw", "Ham Kopyala")).clicked() {
+                        action_copy_text = Some((
+                            entry.content.clone(),
+                            self.tr("Original copied.", "Orijinal kopyalandı.")
+                                .to_string(),
+                        ));
                     }
 
                     if let Some(ref mask) = masked_result {
@@ -1559,7 +1593,12 @@ impl ClipDeckApp {
         if let Some((fname, suggested)) = action_save_png {
             if let Some(src) = ClipStore::image_full_path(&fname) {
                 match platform::save_png_to_downloads(&src, &suggested) {
-                    Ok(dest) => self.toast(format!("Saved: {}", dest.file_name().and_then(|n| n.to_str()).unwrap_or(&suggested))),
+                    Ok(dest) => self.toast(format!(
+                        "Saved: {}",
+                        dest.file_name()
+                            .and_then(|n| n.to_str())
+                            .unwrap_or(&suggested)
+                    )),
                     Err(e) => self.toast(format!("Save error: {e}")),
                 }
             }

@@ -77,10 +77,7 @@ pub fn default_blacklist_apps() -> Vec<String> {
 
 pub fn normalize_app_token(raw: &str) -> String {
     let trimmed = raw.trim().to_lowercase();
-    let base = trimmed
-        .rsplit(|c| c == '\\' || c == '/')
-        .next()
-        .unwrap_or(&trimmed);
+    let base = trimmed.rsplit(['\\', '/']).next().unwrap_or(&trimmed);
     base.strip_suffix(".exe").unwrap_or(base).to_string()
 }
 
@@ -172,17 +169,33 @@ pub fn looks_like_code(text: &str) -> bool {
     if trimmed.len() < 8 {
         return false;
     }
-    if (trimmed.starts_with('{') && trimmed.ends_with('}'))
-        || (trimmed.starts_with('[') && trimmed.ends_with(']'))
+    if ((trimmed.starts_with('{') && trimmed.ends_with('}'))
+        || (trimmed.starts_with('[') && trimmed.ends_with(']')))
+        && serde_json::from_str::<serde_json::Value>(trimmed).is_ok()
     {
-        if serde_json::from_str::<serde_json::Value>(trimmed).is_ok() {
-            return true;
-        }
+        return true;
     }
     let markers = [
-        "fn ", "let mut ", "impl ", "pub struct ", "def ", "import ", "export ",
-        "const ", "function ", "=>", "SELECT ", "INSERT ", "UPDATE ", "CREATE TABLE",
-        "#!/", "```", "class ", "return ", "async ", "await ",
+        "fn ",
+        "let mut ",
+        "impl ",
+        "pub struct ",
+        "def ",
+        "import ",
+        "export ",
+        "const ",
+        "function ",
+        "=>",
+        "SELECT ",
+        "INSERT ",
+        "UPDATE ",
+        "CREATE TABLE",
+        "#!/",
+        "```",
+        "class ",
+        "return ",
+        "async ",
+        "await ",
     ];
     let mut score = 0;
     for m in markers {
@@ -310,7 +323,14 @@ mod tests {
         assert_eq!(format_bytes(512), "512 B");
         assert_eq!(format_bytes(4096), "4 KB");
         assert_eq!(format_bytes(2_500_000), "2.4 MB");
-        let e = make_image_entry("abcdef1234567890".into(), "abcdef1234567890.png".into(), 1920, 1080, 120_000, Utc::now());
+        let e = make_image_entry(
+            "abcdef1234567890".into(),
+            "abcdef1234567890.png".into(),
+            1920,
+            1080,
+            120_000,
+            Utc::now(),
+        );
         assert_eq!(e.category, ClipCategory::Image);
         assert!(e.image.is_some());
         assert!(e.image.unwrap().ocr_text.is_none());
@@ -319,7 +339,10 @@ mod tests {
     #[test]
     fn matches_blacklisted_password_managers() {
         let bl = default_blacklist_apps();
-        assert!(is_blacklisted_process(r"C:\Program Files\KeePassXC\KeePassXC.exe", &bl));
+        assert!(is_blacklisted_process(
+            r"C:\Program Files\KeePassXC\KeePassXC.exe",
+            &bl
+        ));
         assert!(is_blacklisted_process("bitwarden", &bl));
         assert!(is_blacklisted_process("1Password.EXE", &bl));
         assert!(!is_blacklisted_process("notepad.exe", &bl));

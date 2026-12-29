@@ -26,9 +26,10 @@ pub fn load_system_fonts(ctx: &egui::Context) {
     ];
 
     if let Some(bytes) = first_existing_bytes(proportional_candidates) {
-        fonts
-            .font_data
-            .insert("system_ui".to_owned(), Arc::new(FontData::from_owned(bytes)));
+        fonts.font_data.insert(
+            "system_ui".to_owned(),
+            Arc::new(FontData::from_owned(bytes)),
+        );
         fonts
             .families
             .entry(FontFamily::Proportional)
@@ -37,9 +38,10 @@ pub fn load_system_fonts(ctx: &egui::Context) {
     }
 
     if let Some(bytes) = first_existing_bytes(mono_candidates) {
-        fonts
-            .font_data
-            .insert("system_mono".to_owned(), Arc::new(FontData::from_owned(bytes)));
+        fonts.font_data.insert(
+            "system_mono".to_owned(),
+            Arc::new(FontData::from_owned(bytes)),
+        );
         fonts
             .families
             .entry(FontFamily::Monospace)
@@ -68,7 +70,10 @@ pub fn downloads_dir() -> Option<PathBuf> {
 
 pub fn save_backup_to_downloads(json: &str) -> Result<PathBuf, String> {
     let dir = downloads_dir().ok_or_else(|| "Downloads directory not found".to_string())?;
-    let name = format!("clipdeck-backup-{}.json", chrono::Utc::now().format("%Y%m%d-%H%M%S"));
+    let name = format!(
+        "clipdeck-backup-{}.json",
+        chrono::Utc::now().format("%Y%m%d-%H%M%S")
+    );
     let path = dir.join(name);
     fs::write(&path, json).map_err(|e| e.to_string())?;
     Ok(path)
@@ -99,6 +104,7 @@ pub fn find_latest_backup_in_downloads() -> Option<PathBuf> {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
 pub enum SystemAction {
     ShowWindow,
     TogglePause,

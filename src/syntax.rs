@@ -79,13 +79,25 @@ pub fn build_layout_job(
         let mut cursor = 0usize;
         for (start, end, _) in ranges {
             if start > cursor {
-                job.append(&text[cursor..start], 0.0, fmt(&font, colors.normal, Color32::TRANSPARENT));
+                job.append(
+                    &text[cursor..start],
+                    0.0,
+                    fmt(&font, colors.normal, Color32::TRANSPARENT),
+                );
             }
-            job.append(&text[start..end], 0.0, fmt(&font, colors.secret_fg, colors.secret_bg));
+            job.append(
+                &text[start..end],
+                0.0,
+                fmt(&font, colors.secret_fg, colors.secret_bg),
+            );
             cursor = end;
         }
         if cursor < text.len() {
-            job.append(&text[cursor..], 0.0, fmt(&font, colors.normal, Color32::TRANSPARENT));
+            job.append(
+                &text[cursor..],
+                0.0,
+                fmt(&font, colors.normal, Color32::TRANSPARENT),
+            );
         }
         return job;
     }
@@ -113,16 +125,30 @@ fn append_with_placeholders(job: &mut LayoutJob, text: &str, font: &FontId, c: &
             if let Some(rel_end) = text[i..].find(']') {
                 let candidate = &text[i + 1..i + rel_end];
                 let is_ph = [
-                    "API_KEY_", "PRIVATE_KEY_", "JWT_", "DB_URL_", "IBAN_", "TCKN_", "EMAIL_",
+                    "API_KEY_",
+                    "PRIVATE_KEY_",
+                    "JWT_",
+                    "DB_URL_",
+                    "IBAN_",
+                    "TCKN_",
+                    "EMAIL_",
                 ]
                 .iter()
                 .any(|p| candidate.starts_with(p));
                 if is_ph {
                     if i > plain_start {
-                        job.append(&text[plain_start..i], 0.0, fmt(font, c.normal, Color32::TRANSPARENT));
+                        job.append(
+                            &text[plain_start..i],
+                            0.0,
+                            fmt(font, c.normal, Color32::TRANSPARENT),
+                        );
                     }
                     let end = i + rel_end + 1;
-                    job.append(&text[i..end], 0.0, fmt(font, c.placeholder_fg, c.placeholder_bg));
+                    job.append(
+                        &text[i..end],
+                        0.0,
+                        fmt(font, c.placeholder_fg, c.placeholder_bg),
+                    );
                     i = end;
                     plain_start = end;
                     continue;
@@ -132,7 +158,11 @@ fn append_with_placeholders(job: &mut LayoutJob, text: &str, font: &FontId, c: &
         i += 1;
     }
     if plain_start < text.len() {
-        job.append(&text[plain_start..], 0.0, fmt(font, c.normal, Color32::TRANSPARENT));
+        job.append(
+            &text[plain_start..],
+            0.0,
+            fmt(font, c.normal, Color32::TRANSPARENT),
+        );
     }
 }
 
@@ -140,8 +170,8 @@ fn append_code_highlighted(job: &mut LayoutJob, text: &str, font: &FontId, c: &S
     const KEYWORDS: &[&str] = &[
         "fn", "let", "mut", "pub", "struct", "enum", "impl", "match", "if", "else", "for", "while",
         "loop", "return", "use", "mod", "async", "await", "const", "function", "import", "export",
-        "from", "class", "def", "try", "catch", "true", "false", "null", "None", "Some", "Ok", "Err",
-        "SELECT", "FROM", "WHERE", "INSERT", "UPDATE", "DELETE", "CREATE", "TABLE",
+        "from", "class", "def", "try", "catch", "true", "false", "null", "None", "Some", "Ok",
+        "Err", "SELECT", "FROM", "WHERE", "INSERT", "UPDATE", "DELETE", "CREATE", "TABLE",
     ];
 
     for (line_idx, line) in text.split('\n').enumerate() {
@@ -160,7 +190,7 @@ fn append_code_highlighted(job: &mut LayoutJob, text: &str, font: &FontId, c: &S
                 let quote = ch;
                 let mut end = idx + ch.len_utf8();
                 let mut escaped = false;
-                while let Some((j, cj)) = chars.next() {
+                for (j, cj) in chars.by_ref() {
                     end = j + cj.len_utf8();
                     if escaped {
                         escaped = false;
@@ -170,7 +200,11 @@ fn append_code_highlighted(job: &mut LayoutJob, text: &str, font: &FontId, c: &S
                         break;
                     }
                 }
-                job.append(&line[idx..end], 0.0, fmt(font, c.string, Color32::TRANSPARENT));
+                job.append(
+                    &line[idx..end],
+                    0.0,
+                    fmt(font, c.string, Color32::TRANSPARENT),
+                );
             } else if ch.is_ascii_digit() {
                 let mut end = idx + 1;
                 while let Some(&(j, cj)) = chars.peek() {
@@ -181,7 +215,11 @@ fn append_code_highlighted(job: &mut LayoutJob, text: &str, font: &FontId, c: &S
                         break;
                     }
                 }
-                job.append(&line[idx..end], 0.0, fmt(font, c.number, Color32::TRANSPARENT));
+                job.append(
+                    &line[idx..end],
+                    0.0,
+                    fmt(font, c.number, Color32::TRANSPARENT),
+                );
             } else if ch.is_ascii_alphabetic() || ch == '_' {
                 let mut end = idx + ch.len_utf8();
                 while let Some(&(j, cj)) = chars.peek() {
@@ -201,7 +239,11 @@ fn append_code_highlighted(job: &mut LayoutJob, text: &str, font: &FontId, c: &S
                 job.append(word, 0.0, fmt(font, col, Color32::TRANSPARENT));
             } else {
                 let end = idx + ch.len_utf8();
-                job.append(&line[idx..end], 0.0, fmt(font, c.normal, Color32::TRANSPARENT));
+                job.append(
+                    &line[idx..end],
+                    0.0,
+                    fmt(font, c.normal, Color32::TRANSPARENT),
+                );
             }
         }
     }
