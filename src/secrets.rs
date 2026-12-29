@@ -157,6 +157,31 @@ pub fn detect_secret_kinds(text: &str) -> Vec<SecretKind> {
     found
 }
 
+/// Returns non-overlapping byte ranges `(start, end, SecretKind)` in original text
+/// for inline red/amber highlighting inside the preview viewer.
+pub fn find_secret_ranges(text: &str) -> Vec<(usize, usize, SecretKind)> {
+    let mut out: Vec<(usize, usize, SecretKind)> = Vec::new();
+    for rule in rules() {
+        for m in rule.regex.find_iter(text) {
+            let val = m.as_str();
+            if val.starts_with('[') && val.ends_with(']') {
+                continue;
+            }
+            if let Some(check) = rule.validator {
+                if !check(val) {
+                    continue;
+                }
+            }
+            let overlaps = out.iter().any(|&(s, e, _)| m.start() < e && m.end() > s);
+            if !overlaps {
+                out.push((m.start(), m.end(), rule.kind));
+            }
+        }
+    }
+    out.sort_by_key(|&(s, _, _)| s);
+    out
+}
+
 /// Replaces detected secrets/PII with stable indexed placeholders like `[API_KEY_1]`.
 /// Same secret repeated in the same clip reuses the exact same placeholder.
 pub fn mask_text(text: &str) -> MaskResult {

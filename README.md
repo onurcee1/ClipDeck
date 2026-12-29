@@ -1,32 +1,29 @@
 # ClipDeck
 
-**Ultra-light native Rust clipboard manager & local secret shield — a fast, private replacement for `Win+V`.**
+**Ultra-light native Rust clipboard manager, screenshot history & local secret shield — a fast, private replacement for `Win+V`.**
 
-Zero Electron. Zero cloud. Zero telemetry. Single native binary (~5–8 MB) built with **Rust + `eframe`/`egui` + `arboard`**.
+Zero Electron. Zero cloud. Zero telemetry. Single portable native binary built with **Rust + `eframe`/`egui` + `arboard` + `tray-icon` + `global-hotkey`**.
 
-> **Türkçe özet:** Windows `Win+V` yerine geçen, **%100 yerel, sıfır sunucu, ultra-hafif Rust** pano yöneticisi ve gizli bilgi kalkanı. Anlık arama (`Ctrl+F`), sabitleme, kod/JSON/link algılama, **API key / JWT / DB URL / IBAN / TCKN (mod-10/11 doğrulamalı) otomatik maskeleme**, **Sistem / Açık / Koyu** tema ve **EN / TR** arayüz içerir.
+> **Türkçe özet:** Windows `Win+V` yerine geçen, **%100 yerel, sunucusuz, ultra-hafif Rust** pano yöneticisi ve gizli bilgi kalkanı. **Sistem tepsisi + global `Ctrl+Shift+V` kısayolu**, **`Win+Shift+S` ekran görüntüsü geçmişi**, **renkli kod & gizli anahtar vurgulama**, **yerinde düzenleme**, **12 akıllı metin dönüşümü**, **klavyeyle tam kontrol (`↑↓ Enter Ctrl+P Del`)**, **API key / JWT / DB URL / IBAN / TCKN maskeleme**, **Windows otomatik başlatma**, **JSON yedek**, **Sistem / Açık / Koyu** tema ve **EN / TR** arayüz içerir.
 
 ---
 
-## Features
+## What's New in v0.2.0
 
-- **Persistent Local History:** Saved atomically to your OS data folder (`%LOCALAPPDATA%\onurcee1\ClipDeck\data\history.json` on Windows) — survives reboots.
-- **Automatic Deduplication:** Re-copying an item bumps it to the top and increments its `×N` counter instead of flooding your list.
-- **Smart Categories & Instant Search (`Ctrl+F` / `Ctrl+K`):** Filter by `All`, `Pinned`, `Code`, `Links`, `Secrets`, or `Text`.
-- **Built-In Secret & PII Shield (100% Local):**
-  - Detects **OpenAI / Anthropic / GitHub / AWS / Stripe / Slack / Google** API keys, **JWT**s, **PEM private keys**, **DB URLs with passwords**, **Emails**, **IBANs**, and **Turkish TCKN** (official mod-10/mod-11 checksum validation).
-  - Auto-masks previews (`[API_KEY_1]`, `[IBAN_1]`, `[TCKN_1]`) with a **Reveal** toggle.
-  - One-click **Copy Masked** so you can paste logs/code safely into ChatGPT, Claude, Gemini, Slack, or Jira.
-  - Optional **"Skip secrets"** toggle in Settings to avoid storing sensitive clips altogether.
-- **One-Click Transforms:** `Copy Original`, `Copy Masked`, `Plain Text` (strips extra line breaks/whitespace), and `Pretty JSON` (when valid JSON is detected).
-- **System / Light / Dark Theme + EN / TR UI:** Adapts automatically to your OS theme or switch in one click.
-- **Zero Feedback Loops:** Self-written clipboard transforms won't re-trigger duplicate captures.
+- **System Tray & Close-to-Tray (Windows):** Clicking `X` keeps ClipDeck quietly capturing in the background next to the clock (`Open`, `Pause / Resume`, `Quit`).
+- **Global Hotkey (Windows):** Press **`Ctrl+Shift+V`** (auto-falls back to **`Alt+Shift+V`**) from any app to summon ClipDeck and focus search immediately.
+- **Screenshot & Image History:** Captures copied RGBA images & `Win+Shift+S` screenshots as lossless PNGs, shows crisp thumbnails + full preview, **`Copy Image`** and **`Save PNG to Downloads`**.
+- **Native System Typography:** Automatically loads Windows `Segoe UI` + `Cascadia Mono`/`Consolas` (or Linux Equivalents) for razor-sharp rendering including Turkish characters (`ğüşıöçİ`).
+- **Inline Syntax & Secret Highlighting + Edit Mode:** Color-coded code/JSON, highlighted `[API_KEY_1]` placeholders and revealed secrets, plus **`Edit` → `Save Edit`** directly inside the viewer.
+- **12 Smart One-Click Transforms:** `Pretty JSON`, `Minify JSON`, `Base64 Enc/Dec`, `URL Enc/Dec`, `Plain`, `Strip MD`, `UPPER`/`lower` (Turkish-aware `i↔İ`/`I↔ı`), `Sort`, `Dedupe`.
+- **Full Keyboard Control:** `↑`/`↓` navigate, `Enter` copy (masked if secret), `Shift+Enter` copy raw, `Ctrl+P` pin/unpin, `Del` delete, `Ctrl+F`/`Ctrl+K` search, `Esc` clear/hide.
+- **Auto-Start & JSON Backups:** Optional Windows login auto-start (`HKCU\...\Run`), plus `Export Backup JSON` / `Import Latest Backup` in Downloads.
 
 ---
 
 ## Download
 
-Grab the latest pre-built binary from [GitHub Releases](https://github.com/onurcee1/ClipDeck/releases/latest) (compiled automatically by GitHub Actions):
+Grab the latest binary from [GitHub Releases](https://github.com/onurcee1/ClipDeck/releases/latest) (compiled automatically by GitHub Actions):
 - **Windows:** `ClipDeck-windows-x64.exe` (single portable executable — no installer required)
 - **Linux:** `ClipDeck-linux-x64`
 
@@ -46,11 +43,9 @@ On Ubuntu/Debian, install window & clipboard headers first:
 sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libx11-dev libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev libssl-dev
 ```
 
----
-
 ## Privacy
 
-ClipDeck makes **zero network requests**, includes **no analytics or telemetry**, and stores everything strictly on your local disk. Pair it with [TokenBar](https://github.com/onurcee1/TokenBar) for an all-local AI power workflow.
+ClipDeck makes **zero network requests**, includes **no analytics or telemetry**, and stores history & screenshots strictly on your local disk. Pair it with [TokenBar](https://github.com/onurcee1/TokenBar) for an all-local AI power workflow.
 
 ## License
 
