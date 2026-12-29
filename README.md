@@ -99,5 +99,12 @@ sudo apt-get install -y libasound2-dev libudev-dev libwayland-dev libx11-dev \
 | Auto-Start, Auto-Paste (`Ctrl+V`), App Blacklist & Win+V Flags | Yes | Planned |
 | Offline Built-in OCR (`Windows.Media.Ocr`) | Yes | — |
 
+## Documentation & Security
+
+- [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) — what ClipDeck protects against (and explicit non-goals)
+- [`SECURITY.md`](SECURITY.md) — private vulnerability reporting
+- [`CHANGELOG.md`](CHANGELOG.md) — version history
+- [`CONTRIBUTING.md`](CONTRIBUTING.md) — local dev checks (`fmt`, `clippy`, `test`)
+
 ## License
 MIT © [onurcee1](https://github.com/onurcee1)

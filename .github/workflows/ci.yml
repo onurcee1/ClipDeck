@@ -16,22 +16,28 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
-          components: clippy
+          components: rustfmt, clippy
+
       - name: Install Linux GUI/clipboard deps
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            libasound2-dev \
-            libudev-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxkbcommon-dev \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libssl-dev
+            libasound2-dev libudev-dev libwayland-dev libx11-dev \
+            libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libssl-dev
+
+      - name: Check formatting
+        run: cargo fmt --check
+
+      - name: Run Clippy
+        if: ${{ !cancelled() }}
+        run: cargo clippy --all-targets -- -D warnings
+
       - name: Run unit tests
-        run: cargo test
+        if: ${{ !cancelled() }}
+        run: cargo test --all-targets
+
       - name: Check build
+        if: ${{ !cancelled() }}
         run: cargo check --all-targets

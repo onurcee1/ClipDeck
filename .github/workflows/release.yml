@@ -16,37 +16,42 @@ jobs:
         include:
           - os: windows-latest
             target: x86_64-pc-windows-msvc
-            bin_name: clipdeck.exe
-            asset_name: ClipDeck-windows-x64.exe
+            bin: clipdeck.exe
+            asset: ClipDeck-windows-x64.exe
+            checksum: SHA256SUMS-windows-x64.txt
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-            bin_name: clipdeck
-            asset_name: ClipDeck-linux-x64
+            bin: clipdeck
+            asset: ClipDeck-linux-x64
+            checksum: SHA256SUMS-linux-x64.txt
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+
       - name: Install Linux GUI/clipboard deps
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
           sudo apt-get install -y \
-            libasound2-dev \
-            libudev-dev \
-            libwayland-dev \
-            libx11-dev \
-            libxkbcommon-dev \
-            libxcb-render0-dev \
-            libxcb-shape0-dev \
-            libxcb-xfixes0-dev \
-            libssl-dev
+            libasound2-dev libudev-dev libwayland-dev libx11-dev \
+            libxkbcommon-dev libxcb-render0-dev libxcb-shape0-dev \
+            libxcb-xfixes0-dev libssl-dev
+
       - name: Build release binary
         run: cargo build --release
-      - name: Rename binary asset
+
+      - name: Prepare binary and SHA-256 checksum
         shell: bash
-        run: cp "target/release/${{ matrix.bin_name }}" "${{ matrix.asset_name }}"
+        run: |
+          cp "target/release/${{ matrix.bin }}" "${{ matrix.asset }}"
+          sha256sum "${{ matrix.asset }}" > "${{ matrix.checksum }}"
+          cat "${{ matrix.checksum }}"
+
       - name: Upload to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
+          files: |
+            ${{ matrix.asset }}
+            ${{ matrix.checksum }}
           generate_release_notes: true
-          files: ${{ matrix.asset_name }}
